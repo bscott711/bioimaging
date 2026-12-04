@@ -103,6 +103,82 @@ def test_a_ticket_made_with_old_settings_is_requeued_not_shown(env):
     assert not pipeline.decon_provenance_matches(reg, ds.dataset_key, Path(env.psf))
 
 
+def _psf_map_env(env, monkeypatch):
+    """Two mapped PSFs (neither is the default `OPYM_DECON_PSF`) and the
+    ticket fields a map-active deskew carries."""
+    import tifffile
+    from opym.psf_map import psf_map_signature
+
+    psfs = {}
+    for nm in (488, 561):
+        psfs[nm] = env.tmp / f"psf_{nm}.tif"
+        tifffile.imwrite(
+            psfs[nm], np.full((5, 4, 4), float(nm), np.float32), imagej=True,
+            metadata={"spacing": 0.1, "unit": "um"},
+        )
+    map_file = env.tmp / "psf_map.json"
+    map_file.write_text(
+        json.dumps({"version": 1, "key": "excitation_nm", "psfs": {str(k): str(v) for k, v in psfs.items()}})
+    )
+    monkeypatch.setenv("OPYM_DECON_PSF_MAP", str(map_file))
+    return psfs, {
+        "psf_path": str(psfs[488].resolve()),
+        "psf_paths": [str(psfs[488].resolve()), str(psfs[561].resolve())],
+        "psf_ref": env.psf,
+        "psf_map_sig": psf_map_signature(),
+        "psf_wavelengths_nm": [488, 561],
+    }
+
+
+def test_a_finished_psf_map_ticket_is_accepted_not_requeued(env, monkeypatch):
+    """A map ticket's `psf_path` is channel 0's mapped PSF, never the default
+    PSF; the comparison must use `psf_ref` or every finished ticket would be
+    declared superseded and re-queued on every pass."""
+    ds, ticket = _dataset(env)
+    _psfs, fields = _psf_map_env(env, monkeypatch)
+    _finish(env, ticket, {**CURRENT_PARAMS, **fields})
+
+    assert not _collect(env, ds)
+
+    assert env.registry.is_stage_done(ds.dataset_key, "deskew")
+    assert env.encoded == [ds.dataset_key]
+    assert env.registry.get_decon_params(ds.dataset_key) is None or "superseded" not in str(
+        env.registry.get_decon_params(ds.dataset_key)
+    )
+
+
+def test_a_psf_map_ticket_without_psf_ref_is_the_requeue_trap(env, monkeypatch):
+    """Negative control for the test above: the same ticket read by its
+    `psf_path` alone differs from the default PSF."""
+    ds, ticket = _dataset(env)
+    _psfs, fields = _psf_map_env(env, monkeypatch)
+    del fields["psf_ref"]
+    _finish(env, ticket, {**CURRENT_PARAMS, **fields})
+
+    _collect(env, ds)
+
+    assert env.encoded == []
+    assert env.registry.get_stage(ds.dataset_key, "mip_encode")["status"] == "pending"
+
+
+def test_a_psf_map_ticket_from_an_older_map_is_requeued(env, monkeypatch):
+    ds, ticket = _dataset(env)
+    psfs, fields = _psf_map_env(env, monkeypatch)
+    _finish(env, ticket, {**CURRENT_PARAMS, **fields})
+    # a PSF in the map is edited after the ticket ran: new signature
+    import tifffile
+
+    tifffile.imwrite(
+        psfs[561], np.full((5, 4, 4), 3.0, np.float32), imagej=True,
+        metadata={"spacing": 0.1, "unit": "um"},
+    )
+
+    _collect(env, ds)
+
+    assert env.encoded == []
+    assert env.registry.get_stage(ds.dataset_key, "mip_encode")["status"] == "pending"
+
+
 def test_a_failed_ticket_is_recorded_as_failed(env):
     ds, ticket = _dataset(env)
     _finish(env, ticket, CURRENT_PARAMS, where="failed")
