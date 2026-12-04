@@ -381,6 +381,7 @@ class _FakeRegistry(StatusRegistry):
         self._row(dataset_key)[f"stage:{stage}"] = {
             "status": status, "ticket_path": ticket_path, "output_path": output_path,
             "finished_at": datetime.now(timezone.utc).isoformat(),
+            "error_message": error,
         }
 
     def reset_stage(self, dataset_key, stage):
@@ -1257,3 +1258,199 @@ def test_reaper_drops_deskew_only_staging_and_keeps_the_dsr_output(tmp_path, mon
     assert not (stage / "Cell_001_C0_T000.tif").exists(), "staged input kept"
     assert (dsr / "Cell_001_C0_T000.tif").exists(), "DSR_nodecon output was deleted"
     assert (earlier_decon / "Cell_001_C0_T000.tif").exists(), "earlier decon result was deleted"
+
+
+# --- per-channel PSF map (OPYM_DECON_PSF_MAP) -------------------------------
+
+
+def _tif_psf(path, fill=1.0):
+    """A tiny ImageJ PSF carrying a z spacing, which the map validates."""
+    tifffile.imwrite(
+        path, np.full((5, 4, 4), fill, np.float32), imagej=True, metadata={"spacing": 0.1, "unit": "um"}
+    )
+    return path
+
+
+def _psf_map(tmp_path, monkeypatch, *, default=None):
+    """A 488/561/638 map, the default PSF env var and the z-step fallback."""
+    psfs = {str(nm): str(_tif_psf(tmp_path / f"psf_{nm}.tif", fill=float(nm))) for nm in (488, 561, 638)}
+    spec = {"version": 1, "key": "excitation_nm", "psfs": psfs}
+    if default is not None:
+        spec["default"] = str(_tif_psf(tmp_path / "psf_default.tif", fill=9.0))
+    map_file = tmp_path / "psf_map.json"
+    map_file.write_text(json.dumps(spec))
+    ref = _tif_psf(tmp_path / "psf_ref.tif", fill=7.0)
+    monkeypatch.setenv("OPYM_DECON_PSF_MAP", str(map_file))
+    monkeypatch.setenv("OPYM_DECON_PSF", str(ref))
+    monkeypatch.setenv("OPYM_ZARR_DEFAULT_Z_STEP", "0.5")
+    monkeypatch.delenv("OPYM_DECON_REPROCESS_LEGACY", raising=False)
+    return {int(nm): Path(p).resolve() for nm, p in psfs.items()}, ref.resolve()
+
+
+def _zarr_ds(tmp_path, names):
+    stores = [
+        _make_4d_store(tmp_path / n, np.ones((2, 7, 5, 11), np.uint16)) for n in names
+    ]
+    return SimpleNamespace(
+        kind=KIND_ZARR_PRECROPPED,
+        leaf_dir=tmp_path,
+        raw_dir=tmp_path,
+        dataset_key="k",
+        master_file=tmp_path / "raw.ome.tif",
+        channel_zarr_paths=tuple(stores),
+    )
+
+
+def _capture_submit(monkeypatch, tmp_path):
+    from backfill import pipeline
+
+    submitted = []
+
+    def _fake(**kw):
+        submitted.append(kw)
+        ticket = tmp_path / "ticket.json"
+        ticket.write_text("{}")
+        return ticket
+
+    monkeypatch.setattr(pipeline, "submit_remote_deskew_job", _fake)
+    return submitted
+
+
+def test_psf_map_unset_submits_the_single_psf_exactly_as_before(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    psf = tmp_path / "psf.tif"
+    psf.write_bytes(b"psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
+    monkeypatch.delenv("OPYM_DECON_PSF_MAP", raising=False)
+    monkeypatch.setenv("OPYM_ZARR_DEFAULT_Z_STEP", "0.5")
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_mScarlet_561nm.ome.zarr"])
+
+    pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry())
+
+    (kw,) = submitted
+    assert kw["psf_path"] == psf.resolve()
+    assert not {"psf_paths", "psf_ref", "psf_map_sig", "psf_wavelengths_nm"} & set(kw)
+
+
+def test_psf_map_gives_each_store_its_own_psf_in_store_order(tmp_path, monkeypatch):
+    """`CF647_638nm` sorts before `mNG_488nm`, so store order is NOT wavelength
+    order: the ticket's psf_paths must follow the stores, not ascending nm."""
+    from backfill import pipeline
+
+    psfs, ref = _psf_map(tmp_path, monkeypatch)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    names = ["Volume_001_CF647_638nm.ome.zarr", "Volume_001_mNG_488nm.ome.zarr"]
+    assert names == sorted(names)
+    ds = _zarr_ds(tmp_path, names)
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, registry) is not None
+
+    (kw,) = submitted
+    assert kw["psf_paths"] == [psfs[638], psfs[488]]
+    assert "psf_path" not in kw
+    assert kw["psf_ref"] == str(ref)
+    assert kw["psf_wavelengths_nm"] == [638, 488]
+    assert kw["psf_map_sig"] and registry.get_decon_params("k").endswith(f"_s{kw['psf_map_sig']}")
+    assert registry.get_decon_psf("k") == str(ref)
+
+
+def test_psf_map_ticket_is_accepted_by_the_real_submitter(tmp_path, monkeypatch):
+    """The kwargs line up with `submit_remote_deskew_job`: psf_paths and
+    channel_patterns one-to-one, psf_path not passed alongside."""
+    from backfill import pipeline
+
+    psfs, ref = _psf_map(tmp_path, monkeypatch)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    real = pipeline.submit_remote_deskew_job
+    monkeypatch.setattr(pipeline, "submit_remote_deskew_job", lambda **kw: real(queue_dir=queue, **kw))
+    monkeypatch.setattr(pipeline, "_backfill_lane_closed", lambda ds: False)
+    ds = _zarr_ds(tmp_path, ["Volume_001_mNG_488nm.ome.zarr", "Volume_001_mScarlet_561nm.ome.zarr"])
+
+    ticket = pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry())
+
+    params = json.loads(ticket.read_text())["parameters"]
+    assert params["psf_paths"] == [str(psfs[488]), str(psfs[561])]
+    assert params["psf_path"] == str(psfs[488])
+    assert params["psf_ref"] == str(ref)
+    assert params["psf_wavelengths_nm"] == [488, 561]
+    assert params["dz_psf"] == pytest.approx(0.1)
+    assert len(params["channel_patterns"]) == 2
+
+
+def test_an_unmapped_channel_fails_the_deskew_stage_and_stages_nothing(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    _psf_map(tmp_path, monkeypatch)  # no default
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_ch1.ome.zarr"])
+    stale = tmp_path / "decon_stage" / "Decon"
+    stale.mkdir(parents=True)
+    (stale / "old.tif").write_bytes(b"previous result")
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, registry) is None
+
+    row = registry.get_stage("k", "deskew")
+    assert row["status"] == "failed"
+    assert "no PSF for the channels" in row["error_message"]
+    assert "cell_001_ch1" in row["error_message"]
+    assert submitted == []
+    assert (stale / "old.tif").exists(), "cleaned or staged before the channels were resolved"
+    assert not list((tmp_path / "decon_stage").glob("*.tif"))
+    assert registry.started == []
+
+
+def test_a_map_default_covers_a_store_without_a_wavelength(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    psfs, _ref = _psf_map(tmp_path, monkeypatch, default=True)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_ch1.ome.zarr"])
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry()) is not None
+
+    (kw,) = submitted
+    assert kw["psf_paths"] == [psfs[488], (tmp_path / "psf_default.tif").resolve()]
+    assert kw["psf_wavelengths_nm"] == [488, None]
+
+
+def test_tiff_path_with_a_map_needs_the_default_for_wavelength_less_channels(tmp_path, monkeypatch):
+    """Legacy OME-TIFF channel patterns (`_C0`) carry no laser line."""
+    from backfill import pipeline
+
+    ds, work = _tiff_dataset(tmp_path)
+    _psf_map(tmp_path, monkeypatch)  # no default
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_deskew_ticket(ds, work, registry) is None
+    assert registry.get_stage("k", "deskew")["status"] == "failed"
+    assert submitted == []
+
+    _psf_map(tmp_path, monkeypatch, default=True)
+    registry = _FakeRegistry()
+    assert pipeline.submit_deskew_ticket(ds, work, registry) is not None
+    (kw,) = submitted
+    assert kw["psf_paths"] == [(tmp_path / "psf_default.tif").resolve()]
+    assert kw["channel_patterns"] == ["_C0"]
+
+
+def test_tiff_path_without_a_map_keeps_the_single_psf(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    ds, work = _tiff_dataset(tmp_path)
+    psf = tmp_path / "psf.tif"
+    psf.write_bytes(b"psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
+    monkeypatch.delenv("OPYM_DECON_PSF_MAP", raising=False)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+
+    pipeline.submit_deskew_ticket(ds, work, _FakeRegistry())
+
+    (kw,) = submitted
+    assert kw["psf_path"] == psf.resolve()
+    assert "psf_paths" not in kw and "psf_map_sig" not in kw

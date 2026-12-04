@@ -69,6 +69,7 @@ from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing ca
     dsr_dir_name_for,
     resolve_decon_psf,
 )
+from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
 
 
 
@@ -589,6 +590,38 @@ def _admitted_submit(**kwargs) -> Path | None:
         return submit_remote_deskew_job(**kwargs)
 
 
+def _store_channel_label(name: str) -> str:
+    """The channel label of a store or ticket pattern name: the container
+    extensions removed, so `Volume_001_CF647_638nm.ome.zarr` reads
+    `Volume_001_CF647_638nm` and the PSF map finds its laser line (the
+    parser anchors on the end of the label)."""
+    return name.removesuffix(".zarr").removesuffix(".ome")
+
+
+def _psf_map_ticket_kwargs(decon_psf: Path | None, labels: list[str]) -> dict:
+    """The PSF arguments of a deskew ticket when the per-channel PSF map
+    (`OPYM_DECON_PSF_MAP`) is active, one PSF per label in the order the
+    ticket's channels will have; `{}` without a map (or without decon), so the
+    caller keeps today's single-PSF arguments untouched. Raises `PsfMapError`
+    (or `FileNotFoundError` for a missing map file) when a channel has no PSF:
+    no fallback to `decon_psf` and none to deskew-only."""
+    if decon_psf is None:
+        return {}
+    psfs = resolve_channel_psfs(labels)
+    if psfs is None:
+        return {}
+    return {"psf_paths": psfs, **psf_ticket_fields(labels, decon_psf)}
+
+
+def _fail_deskew_for_psf_map(ds: LeafDataset, registry: StatusRegistry, err: Exception) -> None:
+    """Records an unmapped channel (or a bad map) as a failed `deskew` stage,
+    like the z-step guard: the dashboard shows the reason and the dataset is
+    retried every pass, so adding the PSF to the map heals it."""
+    msg = f"no PSF for the channels ({err}); not submitted"
+    log_once(ds.dataset_key, f"{ds.dataset_key}: SKIP -- {msg}")
+    registry.finish_stage(ds.dataset_key, "deskew", status="failed", error=msg)
+
+
 def submit_deskew_ticket(
     ds: LeafDataset, tiff_out_dir: Path, registry: StatusRegistry
 ) -> Path | None:
@@ -645,6 +678,18 @@ def submit_deskew_ticket(
     # pipeline's stale output from a hand-run result that predates it, and
     # deleting the latter is not ours to do. A row means this pipeline has
     # submitted for this dataset before and owns what is there.
+    # A legacy OME-TIFF dataset has no wavelength in its channel patterns
+    # (`_C00`, `CamA`), so with a PSF map active it takes the map's `default`
+    # or fails here, before anything below deletes or submits.
+    channel_patterns_str = scan_channel_patterns(tiff_out_dir)
+    channel_patterns = channel_patterns_str.split(", ") if channel_patterns_str else None
+    try:
+        psf_args = _psf_map_ticket_kwargs(
+            decon_psf, [_store_channel_label(p) for p in channel_patterns or [""]]
+        ) or {"psf_path": decon_psf}
+    except (PsfMapError, FileNotFoundError) as err:
+        _fail_deskew_for_psf_map(ds, registry, err)
+        return None
     if existing:
         try:
             work_dir = resolve_deskew_working_dir(ds.master_file)
@@ -655,15 +700,13 @@ def submit_deskew_ticket(
 
     paths = derive_paths(ds.master_file, OutputFormat.ZARR)  # only used for its metadata_file path
     z_step_um = parse_z_step(paths.metadata_file, default_z_step=GUESSED_Z_STEP_UM)
-    channel_patterns_str = scan_channel_patterns(tiff_out_dir)
-    channel_patterns = channel_patterns_str.split(", ") if channel_patterns_str else None
 
     ticket_path = _admitted_submit(
         input_target=ds.master_file,
         z_step_um=z_step_um,
         deskew=True,
         rotate=True,
-        psf_path=decon_psf,
+        **psf_args,
         channel_patterns=channel_patterns,
         save_mip=True,
         **deskew_decon_kwargs(decon_psf),
@@ -1444,6 +1487,16 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
             if reason != STILL_ARRIVING:
                 log_once(ds.dataset_key, f"{ds.dataset_key}: not processed -- {store.name} {reason}")
             return None
+    # Per-channel PSFs from the store names, resolved before the cleanup and
+    # the staging below touch anything (the staging copy is the expensive
+    # step). Store order is the ticket's channel order, which is alphabetical,
+    # not necessarily by wavelength: each store is resolved from its own name.
+    channel_labels = [_store_channel_label(p.name) for p in ds.channel_zarr_paths]
+    try:
+        psf_args = _psf_map_ticket_kwargs(decon_psf, channel_labels) or {"psf_path": decon_psf}
+    except (PsfMapError, FileNotFoundError) as err:
+        _fail_deskew_for_psf_map(ds, registry, err)
+        return None
     data_dir = zarr_deskew_data_dir(ds, decon_psf)
     # Reaching here means neither early return above fired, so we are about to
     # submit -- and therefore what is on disk was produced by a configuration
@@ -1558,7 +1611,7 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         z_step_um=z_step_um,
         deskew=True,
         rotate=True,
-        psf_path=decon_psf,
+        **psf_args,
         channel_patterns=channel_patterns,
         save_mip=True,
         **deskew_decon_kwargs(decon_psf),

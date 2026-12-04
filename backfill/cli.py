@@ -111,16 +111,22 @@ def _ticket_lost(ticket_path: Path) -> bool:
 
 
 def _finished_ticket_fingerprint(ticket_path: Path) -> tuple[str | None, str | None]:
-    """(psf_path, decon fingerprint) a finished ticket actually ran with,
+    """(PSF, decon fingerprint) a finished ticket actually ran with,
     read from its JSON in `completed/`. ("?", "?") if it can't be read, which
     never matches the current settings, so the dataset is re-submitted
-    rather than accepted on trust."""
+    rather than accepted on trust.
+
+    The PSF is `psf_ref` (the `OPYM_DECON_PSF` file) when the ticket has one:
+    a per-channel PSF-map ticket's `psf_path` is channel 0's mapped PSF, which
+    never equals the default PSF, so comparing it would declare every finished
+    map ticket superseded, every pass. The mapped files are covered by the
+    `_s<sig>` suffix of the fingerprint."""
     finished = ticket_path.parent.parent / "completed" / ticket_path.name
     try:
         params = json.loads(finished.read_text())["parameters"]
     except (OSError, ValueError, KeyError, TypeError):
         return "?", "?"
-    return params.get("psf_path") or None, ticket_decon_fingerprint(params)
+    return params.get("psf_ref") or params.get("psf_path") or None, ticket_decon_fingerprint(params)
 
 
 def _triage_worker(ds: LeafDataset, registry_path: Path) -> tuple[str, str]:

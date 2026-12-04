@@ -98,6 +98,16 @@ resumable and a finished dataset costs one lookup per pass.
   MIPs exist, the staged decon TIFFs and PetaKit5D's per-frame `Decon/` TIFFs
   are removed; the PSF-generation QC files are copied to `decon_qc/` first.
   `OPYM_KEEP_DECON_INTERMEDIATES=1` keeps everything.
+- **Per-channel PSFs (optional).** `OPYM_DECON_PSF_MAP` names a JSON map from
+  laser line to PSF (format and rules: opym `opym.psf_map`). The backfill then
+  resolves each channel's PSF from its store name (`..._mNG_488nm.ome.zarr`) in
+  the ticket's channel order and submits `psf_paths`; `OPYM_DECON_PSF` stays the
+  on-switch and the PSF the registry names. A channel with no PSF (and no map
+  `default`) fails the dataset's `deskew` stage with the reason and is retried
+  every pass; a legacy OME-TIFF dataset has no wavelength in its channel names, so
+  it needs the map's `default`. Unset means exactly today's single-PSF behaviour.
+  The map's signature is part of the decon fingerprint, so enabling it, or
+  editing the map or a mapped PSF, re-queues every deconvolved dataset in the archive.
 - **Watch mode** (`--watch SECONDS`) re-scans forever. A pass does not wait
   for its tickets; the next pass collects every submitted ticket from the
   registry, marks a ticket that vanished from the queue as failed, and counts
@@ -228,6 +238,7 @@ Environment variables the units and backfill use:
 | Variable | Read by | Meaning |
 |----------|---------|---------|
 | `OPYM_DECON_PSF` | backfill, receiver | PSF for decon. Unset or empty means deskew-only. The units set it from `deploy/opym-decon.env`; `--decon-psf` sets it in-process for a manual `opym-backfill` run. |
+| `OPYM_DECON_PSF_MAP` | backfill, receiver | JSON laser line to PSF map for per-channel PSFs (see the backfill notes above). Unset means one PSF for every channel. Not yet set by any unit. |
 | `OPYM_BACKFILL_REGISTRY_PATH` | backfill, receiver | Status registry. The receiver uses it to forget an earlier run whose name a new run reuses. |
 | `OPYM_BACKFILL_MAX_INFLIGHT` | backfill | Cap on backfill tickets queued or running. Unset means no cap. |
 | `OPYM_DECON_REPROCESS_LEGACY` | backfill | Same as `--reprocess-legacy-decon`. |
