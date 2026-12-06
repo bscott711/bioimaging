@@ -349,3 +349,161 @@ def test_control_an_in_flight_ticket_exports_over_an_unmarked_store(unmarked):
     env.backfill_pass()
 
     assert _replaced(env)
+
+
+# --- OME-TIFF raw: `submit_deskew_ticket` honours the marker too ----------------------
+
+
+@pytest.fixture
+def tiff_env(tmp_path, monkeypatch):
+    """A legacy OME-TIFF row like the canary `DMSO_D5_S1_LatB` (T71): cropped into
+    `processed_tiff_series_split/`, deskewed to its `Decon/DSR_decon` with the current
+    settings, MIPs done, and a once product swapped in at the standard store."""
+    from opym.discovery import KIND_OME_TIF
+    from opym.utils import OutputFormat, derive_paths
+
+    psf = tmp_path / "psf.tif"
+    psf.write_bytes(b"psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
+    for var in (
+        "OPYM_DECON_REPROCESS_LEGACY",
+        "OPYM_FULL_DECON_FINGERPRINT",
+        "OPYM_BACKFILL_MAX_INFLIGHT",
+        "OPYM_SKIP_VIEWER_EXPORT",
+        "OPYM_OUTPUT_FORMAT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    leaf = tmp_path / "data" / "DMSO_1"
+    leaf.mkdir(parents=True)
+    master = leaf / "DMSO_1_MMStack_Pos0.ome.tif"
+    master.write_bytes(b"raw")
+    work = derive_paths(master, OutputFormat.TIFF_SERIES).output_dir
+    work.mkdir()
+    (work / "DMSO_1_MMStack_Pos0_C0_T000.tif").write_bytes(b"cropped frame")
+    ds = SimpleNamespace(
+        kind=KIND_OME_TIF,
+        dataset_key="k",
+        root=tmp_path / "data",
+        leaf_dir=leaf,
+        raw_dir=leaf,
+        master_file=master,
+        channel_zarr_paths=(),
+    )
+
+    dsr = cli._dsr_dir_for(ds)
+    assert dsr == work / "Decon" / "DSR_decon"
+    _write_dsr_frames(dsr, 7)
+    reg_path = tmp_path / "registry.sqlite3"
+    registry = StatusRegistry(reg_path)
+    registry.register_dataset("k", root=str(ds.root), leaf_dir=str(leaf), master_file=str(master))
+    for stage, out in (("roi_detect", None), ("crop_zarr", None), ("crop_tiff", work)):
+        registry.finish_stage("k", stage, status="done", output_path=str(out) if out else None)
+    registry.set_decon_psf("k", str(psf.resolve()))
+    registry.set_decon_params("k", decon_params_fingerprint())
+    registry.finish_stage("k", "deskew", status="done", output_path=str(dsr))
+    registry.finish_stage("k", "mip_encode", status="done", output_path=str(leaf / "mip_movies"))
+
+    store = write_golden_once_store(live_viewer_store(leaf))
+    marker = once_product(store)
+    assert marker == golden_once_marker()
+
+    monkeypatch.setattr(cli, "discover_leaf_datasets", lambda roots: [ds])
+    monkeypatch.setattr(cli, "_new_pool", lambda n: ThreadPoolExecutor(max_workers=1))
+    movies = []
+    monkeypatch.setattr(cli, "build_mip_movies_from_stacks", lambda stacks, *a, **k: movies.append("store"))
+    monkeypatch.setattr(cli, "build_poster_from_frames", lambda *a, **k: movies.append("store"))
+    monkeypatch.setattr(cli, "build_mip_movies_for_dataset", lambda d, *a, **k: movies.append(Path(d)))
+
+    def backfill_pass():
+        cli.run_backfill([ds.root], registry_path=reg_path, workers=1, wait_for_pending=False)
+
+    yield SimpleNamespace(
+        tmp=tmp_path,
+        psf=psf,
+        ds=ds,
+        dsr=dsr,
+        registry=registry,
+        store=store,
+        marker=marker,
+        movies=movies,
+        backfill_pass=backfill_pass,
+        before=_tree_hash(store),
+        dsr_before=_tree_hash(work),
+        work=work,
+    )
+    registry.close()
+
+
+def _completed_tickets() -> list[Path]:
+    return sorted((lanes.backfill_queue_dir().parent / "completed").glob("*.json"))
+
+
+def _tiff_pass_twice(env) -> None:
+    """A pass, "MATLAB" finishing whatever it queued, and the next pass. Nothing
+    may be queued by the first one."""
+    env.backfill_pass()
+    assert _queued_tickets() == [], "the pass submitted a deskew for a once product"
+    _matlab_finishes(env)
+    env.backfill_pass()
+
+
+def _assert_tiff_untouched(env) -> None:
+    assert _tree_hash(env.store) == env.before
+    assert _tree_hash(env.work) == env.dsr_before, "the legacy crop/Decon dir was cleaned"
+    assert _queued_tickets() == [] and _completed_tickets() == []
+    _assert_once_recorded(env)
+
+
+def test_tiff_a_backfill_pass_records_the_once_product(tiff_env):
+    _tiff_pass_twice(tiff_env)
+
+    _assert_tiff_untouched(tiff_env)
+    assert pipeline.once_row_is_current(tiff_env.registry, "k")
+
+
+def test_tiff_a_changed_psf_leaves_the_once_product(tiff_env, monkeypatch):
+    new_psf = tiff_env.tmp / "psf_new.tif"
+    new_psf.write_bytes(b"a new psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(new_psf))
+
+    _tiff_pass_twice(tiff_env)
+
+    _assert_tiff_untouched(tiff_env)
+    assert pipeline.decon_provenance_matches(tiff_env.registry, "k", pipeline.resolve_decon_psf())
+
+
+def test_tiff_the_full_fingerprint_leaves_the_once_product(tiff_env, monkeypatch):
+    monkeypatch.setenv("OPYM_FULL_DECON_FINGERPRINT", "1")
+
+    _tiff_pass_twice(tiff_env)
+
+    _assert_tiff_untouched(tiff_env)
+
+
+def test_tiff_a_mip_encode_retry_uses_the_once_product(tiff_env):
+    tiff_env.registry.finish_stage("k", "mip_encode", status="failed", error="earlier failure")
+
+    tiff_env.backfill_pass()
+
+    assert tiff_env.movies == ["store"], "MIPs come from the once product's series 1"
+    assert tiff_env.registry.get_stage("k", "mip_encode")["status"] == "done"
+    _assert_tiff_untouched(tiff_env)
+
+
+@pytest.mark.parametrize("change", ["psf", "full_fingerprint"])
+def test_tiff_control_an_unmarked_store_is_resubmitted(tiff_env, monkeypatch, change):
+    env = tiff_env
+    _drop_marker(env.store)
+    if change == "psf":
+        new_psf = env.tmp / "psf_new.tif"
+        new_psf.write_bytes(b"a new psf")
+        monkeypatch.setenv("OPYM_DECON_PSF", str(new_psf))
+    else:
+        monkeypatch.setenv("OPYM_FULL_DECON_FINGERPRINT", "1")
+
+    env.backfill_pass()
+
+    assert len(_queued_tickets()) == 1, "the pass re-submitted the dataset"
+    assert not env.dsr.exists(), "the re-submit cleaned the legacy Decon/ output"
+    assert not (env.registry.get_decon_params("k") or "").startswith(pipeline.ONCE_PARAMS_PREFIX)
