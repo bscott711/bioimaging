@@ -8,6 +8,8 @@ build/
 
 # Virtual environment
 .venv/
+# the once roll's own venv (scripts/build_once_venv.sh)
+.venv-once/
 
 # Large data files (never commit)
 *.tif

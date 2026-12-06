@@ -39,10 +39,17 @@ import tifffile
 # timepoint by timepoint during acquisition; see export_for_viewers.
 from opym import ome_zarr_writer  # noqa: E402
 from opym.ome_zarr_writer import DSR_VOXEL_UM, PYRAMID_LEVELS  # noqa: E402,F401
-from opym.store import dsr_store_name  # noqa: E402
+from opym.store import dsr_store_name, image_group  # noqa: E402
 from opym.stream.live import channel_label as live_channel_label  # noqa: E402
 
 from opym import timeline  # noqa: E402
+
+try:
+    from opym.store import once_product
+except ImportError:  # opym before the once roll (D10): it cannot write a once product either
+
+    def once_product(store) -> dict | None:  # type: ignore[misc]
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +275,8 @@ def export_for_viewers(
     OME-Zarr (napari), and "ome-zarr" builds the OME-Zarr and then removes the
     DSR TIFF frames -- each only after its zarr copy reads back identical, so
     a failed or partial export never costs the only copy of the result.
-    PetaKit5D's MIPs are left alone in every mode.
+    PetaKit5D's MIPs are left alone in every mode, and so is a once product
+    at the store's path (`opym.store.once_product`).
     """
     if output_format not in OUTPUT_FORMATS:
         raise ValueError(f"output_format must be one of {OUTPUT_FORMATS}, got {output_format!r}")
@@ -291,7 +299,15 @@ def export_for_viewers(
 
     summary: dict = {"frames": len(frames), "stamped": stamped,
                      "output_format": output_format, "voxel_um": voxel_um}
-    if output_format in ("ome-zarr", "both"):
+    # A once product (D10) is a different pixel product at this path, never a copy of
+    # these frames: it is not rebuilt, its times are its own, and no TIFF is removed
+    # against it (the frames are then the legacy DSR's only copy).
+    once = once_product(zarr_out) if output_format in ("ome-zarr", "both") else None
+    if once is not None:
+        logger.info("%s is a once product (%s); left as it is", zarr_out, once.get("route_version"))
+        summary["ome_zarr"] = str(zarr_out)
+        summary["ome_zarr_once_product"] = once.get("route_version")
+    elif output_format in ("ome-zarr", "both"):
         if reuse_store:
             summary["ome_zarr"] = str(zarr_out)
             summary["ome_zarr_reused"] = True   # e.g. built live, during acquisition
@@ -305,7 +321,7 @@ def export_for_viewers(
         cxc_path = write_chimerax_script(dsr_dir, out_dir / f"{name}_dsr.cxc",
                                          voxel_um=voxel_um, single_names=single_names)
         summary["chimerax"] = str(cxc_path)
-    if output_format == "ome-zarr":
+    if output_format == "ome-zarr" and once is None:
         summary["removed_tiffs"] = remove_frames_verified(frames, Path(summary["ome_zarr"]))
 
     (out_dir / "viewer_export.json").write_text(json.dumps(summary, indent=1))
@@ -318,9 +334,9 @@ def store_is_current(zarr_path: Path, frames: dict[tuple[int, int], Path]) -> bo
     every frame written, the same full-resolution shape, and no frame newer
     than the store's last progress write (a reprocessed dataset's new frames
     always force a rebuild). The live lane builds such a store during
-    acquisition; so does a previous run of this export."""
-    import zarr
-
+    acquisition; so does a previous run of this export. Level 0 is read
+    layout-aware (`opym.store.image_group`): in a processed store root["0"] is
+    the DSR series group, its level-0 array is root["0"]["0"]."""
     progress = ome_zarr_writer.read_progress(zarr_path)
     if not progress or progress.get("state") != "complete" or not frames:
         return False
@@ -332,7 +348,7 @@ def store_is_current(zarr_path: Path, frames: dict[tuple[int, int], Path]) -> bo
     if progress.get("done") != want:
         return False
     try:
-        level0 = zarr.open_group(str(zarr_path), mode="r")["0"]
+        level0 = image_group(zarr_path)["0"]
         first = frames[(channels[0], times[0])]
         with tifffile.TiffFile(first) as tf:
             frame_shape = tuple(tf.series[0].shape)

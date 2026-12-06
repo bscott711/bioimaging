@@ -197,6 +197,7 @@ checkout first (with the units stopped), then restart.
 | `opym-backfill.service`  | `opym-backfill --watch 120` (PSF from `opym-decon.env`) | Continuous backfill with decon on. Holds a single-instance lock (below). |
 | `opym-live-qc.service`   | CORE's `celldet-live-qc` (from CORE's own venv)  | Live per-timepoint QC, CPU only. |
 | `opym-logrotate.timer`   | `logrotate` on `opym-logrotate.conf`, hourly    | Rotates the service logs at 50 MB (4 kept, gzipped, `copytruncate`). Enable with `systemctl --user enable --now opym-logrotate.timer`. |
+| `opym-once-roll.service` | `.venv-once/bin/python -m backfill.once_roll run` | The once roll (below): `once_prod` products for every in-scope dataset, one worker per GPU. Its own venv. |
 
 Other services this pipeline feeds, with their own repos and units: opym-dashboard
 (port 8420), opym-viewer (8421), naparym-live-host.
@@ -246,6 +247,169 @@ Environment variables the units and backfill use:
 | `OPYM_LIVE_LANE`, `OPYM_LIVE_FORMAT`, `OPYM_LIVE_QC` | receiver | Enable the live lane, select the one-format (`zarr`) lane, write QC sidecars. |
 | `OPYM_SERVE_HANG_MIN`, `OPYM_SERVE_KILL_HUNG` | opym-serve | Minutes without output before a claim is flagged; kill the hung server. |
 | `OPYM_LIVE_PREEMPT`, `OPYM_LIVE_PREEMPT_AFTER_S` | opym-serve | Let a waiting live ticket take a server from backfill work, and after how long. |
+
+## Once roll
+
+`backfill/once_roll.py` (unit `opym-once-roll.service`) gives every in-scope dataset the
+`once_prod` product (`opym.dealias_lane.run_once_prod`: recover the 0.5 um scan onto the 0.136 um
+grid once, production decon via omw_torch, GPU only, zarr to zarr) and makes it the dataset's
+standard product `viewer/<leaf>_dsr.ome.zarr`, replacing the old one.
+
+**Scope.** Zarr raw, scan step >= 0.4 um, triage label not `delete`, and the raw complete to its
+declared T, or finished short (settled 900 s, not busy, every timepoint of a complete prefix
+present; processed over that prefix, the marker records `n_t_used` and `n_t_declared`).
+Everything else is skipped with a reason: finer step, raw missing, unknown step, OME-TIFF raw
+(unless enabled for it, below), delete, a gap inside the prefix, or `waiting: ...` (busy or still
+arriving; re-checked every scan).
+**Order:** labels are re-read from the dashboard's `triage.sqlite3` (read only) at each pick: keep,
+then interrogate, then no label, newest acquisition first within each; an interrupted dataset goes
+first. A dataset newly marked `delete` is dropped from the queue; a done one is left as it is. The
+label is read again just before the swap, the `mip_movies/` rebuild and the release: a dataset marked
+`delete` after its pick is `held` (reason `label changed to delete`) and nothing more is renamed or
+removed; `retry <key>` (after the label is changed back) takes it on from where it was held.
+
+**Per dataset**, with the state the ledger records:
+1. `running`: the product is written to `viewer/.once/<leaf>_dsr.ome.zarr`, resumable per timepoint;
+2. `written`: verified (the marker reads back through `opym.store.once_product` with this
+   route_version, every (t, c) recorded and non-empty, and every channel and timepoint the old
+   product holds is in the new one);
+3. busy re-check (session, live lane, MATLAB ticket, registry stage, raw writes for it), the old
+   product checked again, the label re-read;
+4. `swapping` then `swapped`, only while swaps are allowed (below): intent recorded, then two renames, old `<leaf>_dsr.ome.zarr` to
+   `<leaf>_dsr_prod.ome.zarr` and `.once/<leaf>_dsr.ome.zarr` to `<leaf>_dsr.ome.zarr`; the standard
+   path must read back as the verified product; `mip_movies/` is rebuilt with the backfill's own call;
+5. `releasing` then `done`: the old product is removed.
+
+**Safety rules.**
+- Only `viewer/<leaf>_dsr_prod.ome.zarr` is ever removed, by the exact path recorded in the ledger
+  before acting, and only when: it is directly inside the dataset's `viewer/` (realpath too), not a
+  symlink, named `<leaf>_dsr_prod.ome.zarr`; the standard path is the verified once product; the
+  ledger says swapped and verified; the dataset is not busy. No globs. A refusal is logged and the
+  dataset is `failed` (or deferred, if only busy).
+- Never touched: raw data, mirrors, `decon_stage/Decon/DSR_decon` TIFFs, `.cxc`, `viewer_export.json`,
+  `.align.json`, `qc/`. All but `qc/` are listed per dataset (`left_paths` in the ledger, and by `plan`).
+- A product that lacks a channel or a timepoint the old one holds is never swapped, nor is one whose
+  old product's T or C cannot be read (a zarr v3 or unknown layout): `skipped` with a `coverage: `
+  reason, both products kept, not re-queued by a scan (`retry` re-queues it).
+- An existing `<leaf>_dsr_prod.ome.zarr` is never overwritten; the dataset fails instead.
+- It yields to acquisition: before each timepoint the lane's `gate` checks for a live or warm lease, a
+  stream session or a queued live ticket. On one, the lane stops cleanly after the timepoint in flight
+  (the store stays resumable), the worker frees its GPU memory (route plans, loaded decon, the CUDA
+  cache), waits until acquisition is idle and resumes the same dataset (the plans are prepared again);
+  the ledger records `paused` and `resumed` events. Before each dataset a worker waits (it does not
+  crash) for `OPYM_ONCE_MIN_FREE_GB` of free VRAM and for free disk (`OPYM_ONCE_MIN_FREE_DISK_GB`,
+  default 2000, plus the projected product size).
+- Swaps follow D10's deploy order, enforced in code: the MATLAB backfill must honour a once product at
+  the standard name (`backfill.pipeline.honour_once_product`, opym's `once_product`) before anything is
+  swapped. Before each swap the runner checks that (a) `honour_once_product` imports from this same
+  checkout and the pipeline uses opym's real `once_product`, and (b) `systemctl --user show
+  opym-backfill` says `ActiveState=active` with an `ActiveEnterTimestamp` later than the last change of
+  this checkout's `backfill/pipeline.py` and of opym's `store.py`. Otherwise datasets are written and
+  verified but wait at `written` (reason `swap held: ...`, a `swap-held` event, and a log line saying
+  why); they are swapped once opym-backfill has been restarted. So: pull, restart opym-backfill, then
+  (re)start the roll. `plan` prints whether swaps are allowed now.
+
+**OME-TIFF raw** (old Micro-Manager MMStack acquisitions; read only, through
+`opym.dealias_tiff.open_tiff_raw`: the crop and channel map from the directory PetaKit read, the z
+step from `AcqSettings.txt`, nothing written as TIFF). Opt-in per dataset, and held by default:
+- `OPYM_ONCE_TIFF_KEYS` lists the dataset keys the roll may take, or `*` for every one in scope.
+  Default empty: no OME-TIFF dataset is claimed. The zarr roll is not affected by it.
+- Scope: label `keep` or `interrogate` (an unlabelled OME-TIFF dataset is never taken, whatever the
+  keys say), then the zarr rules (step >= 0.4 um, every plane of a timepoint present, the prefix,
+  settled and not busy), an old product to check against, and the once grid equal to the old
+  product's level 0 (shape and 0.136 um voxels), else `skipped` (`grid differs from old product`).
+  A MATLAB hand crop is taken only when its grid matches. In the queue they sort like zarr ones
+  (keep, then interrogate, newest first), so they run before unlabelled zarr datasets.
+- **Orientation check**, after the write and again before the swap (`orientation_check`): the once
+  product against the old product at the first, middle and last timepoint, every channel, on pyramid
+  level 2 (4x downsampled by means), comparing the detail finer than 1.6 um (each volume minus its
+  3-voxel box mean) by Pearson r over the voxels both hold. The same r is taken for three negative
+  controls, the once product y-mirrored, z-mirrored and transposed (y, x). Pass only if, in every
+  volume, r >= `ORIENT_R_MIN` (0.5) and r minus the best control's r >= `ORIENT_MARGIN` (0.25). A
+  failure leaves the dataset `held` (reason `orientation check failed: <numbers>`): nothing renamed,
+  the temporary product kept; `retry` checks again. The numbers go into the ledger (`orient_check`,
+  the `provenance` column's `orientation_check`, an `orientation-check` event).
+  Calibration (T62, `decon_sweeps/20261204_dealias/analysis/T62/calibrate.{py,out,json}`): 24 real
+  volumes, 15 zarr (8 datasets, `compare/<id>/once_prod` against `prod`) and 9 OME-TIFF (the T61 trials
+  of three 1.0 um `keep` datasets against their existing products). Correct products scored r 0.580 to
+  0.969, the controls at most 0.382 (a z-mirror of a cell centred in z), margins 0.418 or more; no
+  control would pass 0.5 as a product. The plain-intensity r (no detail filter) let a z-mirror reach
+  0.94, so it is not used.
+- `OPYM_ONCE_TIFF_HOLD` (default `1`): an OME-TIFF swap keeps the old product (`hold_old`) until
+  `release-old <key>`. `0` releases it as for zarr.
+- `plan` lists the keep/interrogate OME-TIFF datasets it does not take, each with its reason, and the
+  unlabelled ones apart (count, volumes, projected bytes from their old products, "needs the user's
+  word").
+- To enable one after the user's word: add its key to `OPYM_ONCE_TIFF_KEYS` in the drop-in
+  (`systemctl --user edit opym-once-roll`), check with `plan` (same environment), restart this unit
+  only. After the canary is judged: `release-old <key>`, then widen the keys (or `*`) and restart.
+
+**Commands** (from the checkout, with the unit's environment; `plan` writes nothing, `status` changes
+no data):
+
+```
+systemctl --user enable --now opym-once-roll     # start, and again after every reboot
+systemctl --user stop opym-once-roll             # stop at will: stays stopped until the next boot
+systemctl --user disable --now opym-once-roll    # stop for good (no start at boot)
+systemctl --user start opym-once-roll            # resume
+.venv-once/bin/python -m backfill.once_roll status   # counts per label x state, GPUs, rate, what is left
+.venv-once/bin/python -m backfill.once_roll status --json
+.venv-once/bin/python -m backfill.once_roll plan     # dry run over the whole queue; writes nothing
+.venv-once/bin/python -m backfill.once_roll release-old <key> [<key> ...]   # remove a held old product
+.venv-once/bin/python -m backfill.once_roll retry <key>   # a failed or held dataset back to its step; a sticky skip to queued
+tail -f logs/opym-once-roll.log
+```
+
+Install as the other units (`cp deploy/opym-once-roll.service ~/.config/systemd/user/`, then
+`systemctl --user daemon-reload`). The commands default to the production ledger and registry, as
+the unit sets them (`OPYM_ONCE_LEDGER`, `OPYM_BACKFILL_REGISTRY_PATH`); only `run` needs
+`OPYM_DECON_PSF`, and exits 2 without it (the unit does not restart on 2). A stop (or a kill, crash
+or reboot) is safe at any moment: on SIGTERM each worker finishes the timepoint in flight, a swap's
+renames complete, a release stops between directories, and the processes exit
+0. On start every unfinished ledger row is reconciled with the disk first: a half-written product is
+resumed, a half swap is completed or rolled back by which names exist, a release is redone with the
+same checks. Disk alone never removes anything; the ledger alone never skips a dataset (a `done` row
+whose standard path is no longer a once product is queued again).
+
+**Ledger and status.** The ledger is SQLite (WAL) at
+`/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill/once_roll/ledger.sqlite3` (`OPYM_ONCE_LEDGER`): per
+dataset its label at pick, state, GPU, times, `n_t_used` / `n_t_declared`, per-timepoint progress,
+provenance (opym commit and dirty flag, omw_torch commit, PSF path and sha1, preset, route settings,
+route_version), error or skip reason; the `events` table is the manifest of every rename and removal
+(path, bytes, time), so a swap can be undone by renaming back, plus claims, pauses, holds and label
+changes. The `provenance` column holds the latest provenance: a half-written product resumed after a
+deploy that changed only commits (opym, omw_torch, bioimaging) is resumed, not refused; the change is a
+`provenance-resume` event (`key: old -> new`) and the store's marker keeps its original provenance plus
+a `provenance_resumes` entry. A resume with other pixel inputs (route version, settings, PSF, decon
+parameters, T) is refused: the dataset fails with `lane refused` and the temporary store is left for
+the operator. `status.json` beside it is rewritten atomically every 30 s with the numbers `status`
+prints and the datasets per label and state, and the line `mirrored-handedness datasets: none
+(resolved 2026-11-07, see opym docs/handedness-rerun.md)`: FU12's list of products in the old
+mirrored handedness is empty (`MIRRORED_HANDEDNESS` in `once_roll.py`). Datasets made with an older
+route_version stay `done` and are counted per version (no automatic re-processing).
+The `.once-roll.lock` beside the ledger lets one `run` hold it at a time.
+
+**GPUs.** `OPYM_ONCE_GPUS` (default `0,1`) lists the GPUs, one worker process each. To add or remove one,
+edit it in a drop-in (`systemctl --user edit opym-once-roll`) and restart this unit only.
+
+**Canary flags** (in the same drop-in; restart to apply):
+
+| Variable | Effect |
+|----------|--------|
+| `OPYM_ONCE_ONLY=<key>,<key>` | Process only these dataset keys (registry `dataset_key`). |
+| `OPYM_ONCE_HOLD=<key>,<key>` | Swap these, but keep their old product (state `hold_old`); `release-old` removes it later. |
+| `OPYM_ONCE_KEEP_OLD=1` | Keep every old product (`hold_old`). |
+| `OPYM_ONCE_TIFF_KEYS=<key>,<key>` or `*` | OME-TIFF raw datasets (keep / interrogate only) the roll may take; default none. |
+| `OPYM_ONCE_TIFF_HOLD=0` | Release the old product of an OME-TIFF dataset after its swap (default `1`: `hold_old`). |
+| `OPYM_ONCE_SWAP=0` | Write and verify only; datasets stop at `written`, nothing is renamed (swaps are also held until opym-backfill runs the guard, above). |
+| `OPYM_ONCE_MIN_FREE_GB`, `OPYM_ONCE_MIN_FREE_DISK_GB`, `OPYM_ONCE_SETTLE_S` | VRAM a worker waits for (default 40), disk reserve in GB (2000), settle time for finished-short datasets (900 s). |
+
+**The venv.** `.venv-once` (git-ignored) is built by `scripts/build_once_venv.sh <omw_torch commit>`,
+offline from the uv cache: the pins in `scripts/once_venv_pins.txt` (bioimaging's runtime dependencies
+as the production `.venv` has them, torch 2.11.0+cu128), opym editable from `../opym_local`, omw_torch
+from `~/projects/science/omw-torch` at that commit (recorded in `.venv-once/once-venv.json` and in every
+product's provenance), bioimaging editable. To rebuild: stop the unit, `rm -r .venv-once`, run the
+script with the commit, start the unit. It does not touch `.venv` or the CORE venv.
 
 ## Viewing output
 
