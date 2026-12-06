@@ -469,10 +469,49 @@ across the whole backfill, so treat a change to them the same way this one
 was made: compare on real (ideally low-SNR) data in an artifact like these
 before merging, not just by reading numbers.
 
+## Per-band synthetic PSFs (`psf_tools`)
+
+Offline tooling, not on the production path: one synthetic OPM PSF per laser line, for trial arms and for a future
+`OPYM_DECON_PSF_MAP` (opym `psf_map`, keyed by excitation nm). The physical model is `psf_tools/synthetic_opm_psf.py`
+(sheet profile x scalar pupil with Zernikes, in the raw skewed frame).
+
+```bash
+# 1. fit the model to the measured 488/517 bead PSF in LINEAR intensity (pupil + Zernikes + residual blur free; D04's
+#    default fit is this blur-free fit, `fit_20261204_blurfree.json`); prints the gate
+python -m psf_tools.fit_synthetic_psf --psf <20260910_averaged_psf.tif> --out fit.json --loss linear \
+    --wavelength-um 0.517 --flip-u true --starts 8 --workers 8
+# 2. write the band set + sidecars + psf_map.json (re-checks the gate, frame, band widths and psf_gen_new edge-row loss);
+#    with no --fit it uses the D04 default fit, with no --zern-scaling the fitted radians stay unscaled
+python -m psf_tools.synthetic_psf_bands --fit fit.json --out-dir <dir>
+python -m psf_tools.synthetic_psf_bands --fit fit.json --zern-scaling opd --out-dir <dir_opd>   # D02 constant-OPD rule
+```
+
+- Default (D04): the blur-free linear-loss fit (gate: FWHM -0.2/-0.5/+1.4 %, peak 0.915, r 0.983) with the fitted Zernike
+  radians left unscaled across bands. Under the constant-OPD rule (`--zern-scaling opd`, still selectable) the x width is not
+  monotone in wavelength (405 nm 0.709 um, 488 0.607, 561 0.611, 638 0.640), while the unscaled radians give monotone
+  x, y and z (x 0.585/0.607/0.635/0.671 um). Risk: no bead PSF exists beyond 488 nm, so neither rule is verified at
+  405 / 561 / 638; a 561 (and 638) bead PSF at adequate SNR would settle it.
+
+- Gate (D02), 488 model vs measured: lab FWHM z, y, x each within 7 %, peak ratio >= 0.85, Pearson r over voxels >= 0.05
+  peak >= 0.97. A failed gate is written into every sidecar (`gate_status: failed`) and printed; do not ship it as a pass.
+- Per band: emission wavelength in the pupil (Zernike radians unscaled; with `--zern-scaling opd` x lambda_fit / lambda_em),
+  sheet sigma / tail / lobe x laser / 488. Emission = the fluorophore's emission peak (405: 450, 488: 517, 561: 594, 638: 665 nm); the filters are
+  not recorded, so these are assumptions, repeated in every sidecar.
+- Files: `syn_ex<laser>_em<em>_dz0.1.tif`, float32 ImageJ tif (k, rows, cols) in the measured PSF's frame (staged rot90),
+  sum 1, `spacing` = 0.1 um (read by opym `resolve_psf_dz`; one common value for the whole map).
+- Decon support (D05): the model is computed on a wide support (`--support`, default 101^3) but the files in `psf_map.json`
+  are cropped to `--decon-crop` (default 81 31 31, the measured PSF's support) around the peak and renormalised, so
+  `psf_gen_new` treats them like the measured PSF (its edge-row background removes about 27-45 % of the mass of a
+  file; reported in each sidecar, not gated). The 101^3 wing is extrapolation and halves the DC-normalised OTF at mid k
+  (the full-support PSF was no sharper than raw); `--keep-full` also writes `<stem>_full.tif` for archival or haze work,
+  not referenced by the map (`--max-edge-loss` gates those files only).
+- Tests: `tests/test_synthetic_psf_bands.py` (frame against the measured file and against `orient_zyx_for_decon_tiff`,
+  band widths, writer round trip, edge-row loss, each with a negative control).
+
 ## Repo layout
 
 - `run_backfill_cli.py` — entry point
-- `psf_tools/` — PSF measurement, channel/fluorophore detection, decon trial tooling
+- `psf_tools/` — PSF measurement, channel/fluorophore detection, decon trial tooling, per-band synthetic PSFs (see above)
 - `backfill/` — the backfill pipeline: triage, crop, deskew tickets, MIP movies, viewer export
 - `backfill/storage_triage/` — read-only storage suggestions
 - `scripts/` — profiling, MIP export, Zarr/ChimeraX conversion helpers (non-production), `storage_triage_notebook/`
