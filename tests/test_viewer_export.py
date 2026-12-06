@@ -309,6 +309,82 @@ def test_export_rebuilds_an_aborted_acquisitions_oversized_store(tmp_path):
     assert zarr.open_group(str(store), mode="r")["0"].shape[0] == 2
 
 
+def _processed_store(tmp_path, frames_dir, n_t=3, n_c=2, shape=(8, 12, 10)):
+    """The same as `_live_built_store`, in the processed (bioformats2raw) layout the
+    one-format live lane writes: root["0"] is the series group, not an array."""
+    import os
+    import time
+
+    from opym import ome_zarr_writer as w
+
+    out_dir = tmp_path / "viewer"
+    store = out_dir / "Cell_002_dsr.ome.zarr"
+    w.create_processed_store(store, n_t=n_t, n_c=n_c, shape_zyx=shape)
+    for t in range(n_t):
+        for c in range(n_c):
+            w.write_timepoint(store, t, c, tifffile.imread(frames_dir / f"Cell_001_C{c}_T{t:03d}.tif"))
+    old = time.time() - 60
+    for f in frames_dir.glob("*.tif"):
+        os.utime(f, (old, old))
+    w.write_progress(store, n_t=n_t, n_c=n_c, done=[[t, c] for t in range(n_t) for c in range(n_c)], state="complete")
+    return out_dir, store
+
+
+def test_export_reuses_a_complete_processed_store(tmp_path):
+    """A processed store holding exactly the DSR frames is current: it was an
+    AttributeError (root["0"] is a group there) and the export failed."""
+    d = tmp_path / "dsr"
+    d.mkdir()
+    _make_frames(d)
+    out_dir, store = _processed_store(tmp_path, d)
+    (store / "1" / "live_marker").write_text("untouched")
+
+    summary = export_for_viewers(d, out_dir, name="Cell_002")
+    assert summary.get("ome_zarr_reused") is True
+    assert (store / "1" / "live_marker").exists(), "store was rebuilt"
+
+
+def test_export_rebuilds_a_processed_store_of_another_shape(tmp_path):
+    d = tmp_path / "dsr"
+    d.mkdir()
+    _make_frames(d)
+    out_dir, store = _processed_store(tmp_path, d)
+    _make_frames(d, shape=(8, 12, 14))  # reprocessed onto another grid, same (t, c) set
+    import os
+    import time
+
+    old = time.time() - 120
+    for f in d.glob("*.tif"):
+        os.utime(f, (old, old))
+
+    summary = export_for_viewers(d, out_dir, name="Cell_002")
+    assert not summary.get("ome_zarr_reused")
+    import zarr
+
+    assert zarr.open_group(str(store), mode="r")["0"].shape[2:] == (8, 12, 14)
+
+
+@pytest.mark.parametrize("output_format", ["both", "ome-zarr"])
+def test_export_never_replaces_a_once_product(tmp_path, output_format):
+    """A once product at the export's path (D10) is left as it is, whatever the DSR
+    frames hold: no rebuild, no times written into it, no TIFF removed against it."""
+    from opym.store import ONCE_MARKER, once_product
+    from opym.testing.store import write_golden_once_store
+
+    d = tmp_path / "dsr"
+    d.mkdir()
+    _make_frames(d, channels=1, times=2)  # another (t, c) set and shape than the product
+    out_dir = tmp_path / "viewer"
+    store = write_golden_once_store(out_dir / "Cell_002_dsr.ome.zarr")
+    marker = (store / ONCE_MARKER).read_text()
+
+    summary = export_for_viewers(d, out_dir, name="Cell_002", output_format=output_format)
+    assert once_product(store) is not None and (store / ONCE_MARKER).read_text() == marker
+    assert summary["ome_zarr_once_product"] == once_product(store)["route_version"]
+    assert "times" not in summary and not summary.get("removed_tiffs")
+    assert len(list(d.glob("*.tif"))) == 2
+
+
 # -- real acquisition times -------------------------------------------------------
 
 

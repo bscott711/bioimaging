@@ -1343,3 +1343,47 @@ def test_status_and_plan_list_the_mirrored_handedness_datasets(world):
     out = io.StringIO()
     roll.plan(world.cfg(), out=out, systemctl=backfill_restarted)
     assert line in out.getvalue() and "swaps: allowed now" in out.getvalue()
+
+
+def test_status_names_the_step_and_shows_idle_between_datasets(world):
+    """T59: the workers row was refreshed only per timepoint, so verify, swap, movies
+    and release, and the gap before the next claim, showed the last dataset's
+    `running` line with an ever older time. Each step now names itself, and a worker
+    between datasets shows no dataset."""
+    k1, k2 = world.add("Cell_001"), world.add("Cell_002")
+    r = _start(world)
+    seen: list[tuple[str, str | None]] = []
+
+    def worker_row():
+        (w,) = roll.build_status(r.ledger, r.cfg)["workers"]
+        seen.append((w["state"], w["key"]))
+        return w
+
+    rebuild = r._rebuild
+
+    def rebuild_and_look(leaf, store):
+        worker_row()
+        return rebuild(leaf, store)
+
+    r._rebuild = rebuild_and_look
+    r._free_vram = lambda: (worker_row(), 100.0)[1]  # asked before each new claim
+    beats: list[tuple[str, str | None]] = []
+    heartbeat = r.ledger.heartbeat
+
+    def record(w, g, state, key=None, t=None):
+        beats.append((state, key))
+        heartbeat(w, g, state, key, t)
+
+    r.ledger.heartbeat = record
+    r.work(until_idle=True)
+
+    assert _state(r, k1) == "done" and _state(r, k2) == "done"
+    assert ("rebuilding mip_movies", k1) in seen and ("rebuilding mip_movies", k2) in seen
+    first_done = seen.index(("rebuilding mip_movies", k1))
+    between = seen[first_done + 1]  # the next claim, after k1 finished
+    assert between == ("idle: claiming the next dataset", None)
+    steps = [s for s, k in beats if k == k1 and s != "running"]
+    assert steps == ["preparing", "verifying", "swapping", "rebuilding mip_movies", "releasing the old product"]
+    idle = {"worker": "gpu0", "pid": 1, "state": "idle: claiming the next dataset", "key": None, "age_s": 0}
+    text = roll.format_status({**roll.build_status(r.ledger, r.cfg), "workers": [idle]})
+    assert "gpu0 (pid 1): idle: claiming the next dataset   (0 s ago)" in text  # no dataset, no progress

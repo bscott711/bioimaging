@@ -43,6 +43,14 @@ Queue: labels re-read from the dashboard's `triage.sqlite3` (read only) at each 
 keep, then interrogate, then no label, newest acquisition first within each; a
 dataset whose run was interrupted goes first. `delete` is dropped, a done dataset is
 left as it is.
+
+OME-TIFF raw (old Micro-Manager MMStack acquisitions, read through
+`opym.dealias_tiff.open_tiff_raw`) is opt-in per dataset and held by default:
+only a `keep` or `interrogate` dataset whose key is in `OPYM_ONCE_TIFF_KEYS` (or
+`*`) is claimed, never an unlabelled one (`plan` lists those apart). Its once grid
+must equal the old product's (else `skipped`), and before its swap the once product
+must pass `orientation_check` against the old one (else `held`, nothing renamed);
+`OPYM_ONCE_TIFF_HOLD` (default 1) keeps its old product (`hold_old`).
 """
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -85,6 +94,30 @@ ONCE_BYTES_PER_L0_VOXEL = 0.71
 
 LABEL_RANK = {"keep": 0, "interrogate": 1}  # no label: 2; delete: never queued
 NO_LABEL_RANK = 2
+
+# OME-TIFF raw: opt-in per key (`OPYM_ONCE_TIFF_KEYS`), keep / interrogate only
+RAW_ZARR = "zarr"
+RAW_TIFF = "ome-tiff"
+TIFF_SUFFIXES = (".ome.tif", ".ome.tiff")
+TIFF_LABELS = ("keep", "interrogate")
+TIFF_ALL = "*"
+TIFF_SKIP = "OME-TIFF raw"  # every TIFF-only skip reason starts with this
+TIFF_UNLABELLED = f"{TIFF_SKIP}, unlabelled (needs the user's word)"
+TIFF_NOT_KEYED = f"{TIFF_SKIP}, held (key not in OPYM_ONCE_TIFF_KEYS)"
+GRID_SKIP = "grid differs from old product"
+ORIENT_HELD = "orientation check failed"
+
+# The orientation check (`orientation_check`): Pearson r of the once product against the
+# old product per (t, c), on pyramid level 2 (4x downsampled by means: a low pass), of
+# the detail finer than a 3-voxel box (1.6 um), over the voxels both hold; and of the
+# once product y-mirrored, z-mirrored and transposed (y, x), which must score lower.
+# Calibrated on 24 real volumes (T62; README "Once roll"): correct products r 0.580 to
+# 0.969, the controls at most 0.382 (a z-mirror of a cell centred in z), margins >= 0.418.
+ORIENT_R_MIN = 0.5
+ORIENT_MARGIN = 0.25
+ORIENT_LEVEL = 2
+ORIENT_BOX = 3
+ORIENT_TIMES = 3  # timepoints compared: first, middle, last
 STATES = (
     "queued",
     "running",
@@ -148,6 +181,8 @@ class Config:
     hold: set[str] = field(default_factory=set)
     only: set[str] | None = None
     swap: bool = True
+    tiff_keys: set[str] = field(default_factory=set)  # TIFF_ALL: every keep/interrogate one
+    tiff_hold: bool = True
     settle_s: float = SETTLE_S
     scan_every_s: float = 600.0
     status_every_s: float = 30.0
@@ -177,8 +212,14 @@ class Config:
             hold=set(_csv(env.get("OPYM_ONCE_HOLD"))),
             only=set(_csv(env.get("OPYM_ONCE_ONLY"))) or None,
             swap=env.get("OPYM_ONCE_SWAP", "1") != "0",
+            tiff_keys=set(_csv(env.get("OPYM_ONCE_TIFF_KEYS"))),
+            tiff_hold=env.get("OPYM_ONCE_TIFF_HOLD", "1") != "0",
             settle_s=float(env.get("OPYM_ONCE_SETTLE_S", SETTLE_S)),
         )
+
+    def tiff_claimed(self, key: str) -> bool:
+        """`key` may be claimed if it is a keep/interrogate OME-TIFF dataset."""
+        return TIFF_ALL in self.tiff_keys or key in self.tiff_keys
 
 
 # --- the ledger ----------------------------------------------------------------------
@@ -208,6 +249,8 @@ CREATE TABLE IF NOT EXISTS datasets (
     progress_t INTEGER NOT NULL DEFAULT 0,
     last_t INTEGER,
     raw_stores TEXT,
+    raw_kind TEXT,
+    orient_check TEXT,
     std_path TEXT,
     tmp_path TEXT,
     prod_path TEXT,
@@ -282,7 +325,12 @@ class Ledger:
                     self.conn.execute(stmt)
             # columns added after a ledger may have been created
             have = {r[1] for r in self.conn.execute("PRAGMA table_info(datasets)")}
-            for col, kind in (("device_name", "TEXT"), ("device_index", "INTEGER")):
+            for col, kind in (
+                ("device_name", "TEXT"),
+                ("device_index", "INTEGER"),
+                ("raw_kind", "TEXT"),
+                ("orient_check", "TEXT"),
+            ):
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE datasets ADD COLUMN {col} {kind}")
 
@@ -500,6 +548,13 @@ def raw_activity(stores: list[Path], settle_s: float, now: float | None = None) 
 
 
 def _newest_write(store: Path) -> float | None:
+    if store.name.lower().endswith(TIFF_SUFFIXES):  # an OME-TIFF master: its series' files beside it
+        try:
+            with os.scandir(store.parent) as it:
+                times = [e.stat().st_mtime for e in it if e.name.lower().endswith((".tif", ".tiff"))]
+        except OSError:
+            return None
+        return max(times, default=None)
     p0 = store / "p0"
     try:
         newest = p0.stat().st_mtime
@@ -558,6 +613,8 @@ class Candidate:
     old_layout: str | None = None
     old_is_once: bool = False
     left: list[str] = field(default_factory=list)
+    raw_kind: str = RAW_ZARR
+    crop_source: str | None = None  # OME-TIFF: the crop PetaKit read (pipeline or hand crop)
 
     @property
     def rank(self) -> int:
@@ -683,22 +740,179 @@ def _complete_timepoints(store: Path) -> tuple[int, set[int], dict] | None:
     return n_t, {t for t in complete if t < n_t}, meta
 
 
-def evaluate(row: dict, label: str | None, act: Activity, settle_s: float, store_groups: dict) -> Candidate:
-    """One registry row against D11's scope. `reason` None means ready to process."""
+def _product_state(c: Candidate) -> None:
+    """The candidate's product paths, its old product, and the paths left alone."""
+    from opym.store import once_product
+
+    c.std, c.tmp, c.prod = product_paths(c.leaf)
+    c.old_exists = c.std.exists() or c.std.is_symlink()
+    if c.old_exists:
+        c.old_layout = _store_layout(c.std)
+        c.old_t = store_t(c.std)
+        c.old_is_once = once_product(c.std) is not None
+    base = c.std.parent.parent
+    for p in (
+        base / "decon_stage" / "Decon" / "DSR_decon",
+        c.std.parent / f"{c.leaf.name}_dsr.cxc",
+        c.std.parent / "viewer_export.json",
+        c.std.parent / f"{c.leaf.name}_dsr.align.json",
+        base / "zarr_mirror",
+    ):
+        if p.exists():
+            c.left.append(str(p))
+
+
+def is_tiff_stores(stores) -> bool:
+    """The raw input is one OME-TIFF master file (not channel zarr stores)."""
+    return len(stores) == 1 and str(stores[0]).lower().endswith(TIFF_SUFFIXES)
+
+
+_TIFF_SOURCES: dict[str, tuple[tuple, object, str | None]] = {}  # master -> (stat, source, refusal)
+
+
+def open_tiff_source(master: Path, *, cached: bool = True):
+    """`opym.dealias_tiff.open_tiff_raw(master)`: the crop from the directory PetaKit
+    read, its product-grid check on; `TiffRefused` when ambiguous. `cached`: kept per
+    process while the master file is unchanged (opening parses every file's IndexMap,
+    1-22 s), refusals too, so a rescan does not open the series again."""
+    from opym.dealias_tiff import TiffRefused, open_tiff_raw
+
+    st = master.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _TIFF_SOURCES.get(str(master)) if cached else None
+    if hit is not None and hit[0] == sig:
+        _, src, refused = hit
+    else:
+        src = refused = None
+        try:
+            src = open_tiff_raw(master)
+        except TiffRefused as e:
+            refused = str(e)
+        if cached:
+            _TIFF_SOURCES[str(master)] = (sig, src, refused)
+    if refused is not None:
+        raise TiffRefused(refused)
+    return src
+
+
+def product_grid(store: Path) -> tuple[tuple[int, ...], tuple[float, ...]] | None:
+    """Level 0's (Z, Y, X) and voxel size in um (z, y, x) of a legacy or processed
+    product, from its JSON (no zarr), or None when either cannot be read."""
+    from opym.store import is_processed_store, read_attrs
+
+    base = store / "0" if is_processed_store(store) else store
+    try:
+        ds = read_attrs(base)["multiscales"][0]["datasets"][0]
+        scale = next(tr["scale"] for tr in ds["coordinateTransformations"] if tr.get("type") == "scale")
+        meta = _read_json(base / ds["path"] / ".zarray")
+        return tuple(int(s) for s in meta["shape"][-3:]), tuple(float(s) for s in scale[-3:])
+    except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+        return None
+
+
+def _tiff_dry_run(c: Candidate) -> None:
+    """What an OME-TIFF dataset the roll does not claim would cost, for `plan`: the
+    step from `AcqSettings.txt` (None if unreadable), T, C and the projected bytes from
+    its old product's level 0 (T60's rule). JSON reads only."""
+    from opym.dealias_tiff import TiffRefused, acq_z_step_um
+
+    try:
+        c.z_step = acq_z_step_um(c.stores[0].parent)
+    except TiffRefused:
+        c.z_step = None
+    std = product_paths(c.leaf)[0]
+    meta = _level0_meta(std) if std.is_dir() else None
+    shape = meta.get("shape") if meta else None
+    if isinstance(shape, list) and len(shape) == 5:
+        c.n_t_declared, c.n_c = int(shape[0]), int(shape[1])
+        c.est_bytes = int(math.prod(int(s) for s in shape) * ONCE_BYTES_PER_L0_VOXEL)
+
+
+def _evaluate_tiff(c: Candidate, master: Path, tiff_keys: set[str], act: Activity, settle_s: float) -> Candidate:
+    """An OME-TIFF dataset against the scope: keep or interrogate, its key in
+    `OPYM_ONCE_TIFF_KEYS` (or `*`), then the zarr rules (step, F1 prefix, busy), an
+    old product to check against, and the once grid equal to the old product's."""
+    from opym.dealias_tiff import TiffRefused, acq_z_step_um
+    from opym.store import DSR_VOXEL_UM
+    from opym.utils import dsr_shape_zyx
+
+    c.raw_kind, c.stores = RAW_TIFF, [master]
+    if c.label not in TIFF_LABELS or not (TIFF_ALL in tiff_keys or c.key in tiff_keys):
+        c.reason = TIFF_NOT_KEYED if c.label in TIFF_LABELS else TIFF_UNLABELLED
+        _tiff_dry_run(c)
+        return c
+    try:
+        c.z_step = acq_z_step_um(master.parent)
+    except TiffRefused as e:
+        c.reason = f"unknown step ({e})"
+        return c
+    if c.z_step < MIN_STEP_UM:
+        c.reason = f"finer step ({c.z_step:g} um < {MIN_STEP_UM} um)"
+        return c
+    _product_state(c)
+    if c.std.is_symlink():
+        c.reason = "standard product path is a symlink"
+        return c
+    if not c.old_exists:
+        c.reason = f"{TIFF_SKIP}: no old product to check the orientation against"
+        return c
+    try:
+        src = open_tiff_source(master)
+    except TiffRefused as e:
+        c.reason = f"{TIFF_SKIP} refused: {e}"
+        return c
+    c.crop_source = src.provenance.get("crop_source")
+    n_t = int(src.shape_tzyx[0])
+    c.n_c, c.n_t_declared = src.n_c, n_t
+    zyx = tuple(int(s) for s in dsr_shape_zyx(tuple(src.shape_tzyx[1:]), src.dz_um))
+    old = product_grid(c.std)
+    if old is None or old[0] != zyx or not all(math.isclose(v, DSR_VOXEL_UM, rel_tol=1e-6) for v in old[1]):
+        was = f"{old[0]} at {old[1]} um" if old else "unreadable"
+        c.reason = f"{GRID_SKIP} (once {zyx} at {DSR_VOXEL_UM} um, old {was}; {c.crop_source})"
+        return c
+    n = next((t for t in range(n_t) if not src.present(t)), n_t)
+    later = [t for t in range(n + 1, n_t) if src.present(t)]
+    if later:
+        c.reason = f"gap inside the prefix ({master.name}: t={n} missing, later ones present)"
+        return c
+    if n == 0:
+        c.reason = "no complete timepoint"
+        return c
+    c.n_t_used, c.short = n, n < n_t
+    c.est_bytes = int(n * c.n_c * math.prod(zyx) * ONCE_BYTES_PER_L0_VOXEL)
+    busy = dataset_busy(c.key, c.leaf, c.stores, act, settle_s)
+    if busy:
+        c.reason = f"waiting: {busy}"
+    return c
+
+
+def evaluate(
+    row: dict,
+    label: str | None,
+    act: Activity,
+    settle_s: float,
+    store_groups: dict,
+    tiff_keys: set[str] | None = None,
+) -> Candidate:
+    """One registry row against D11's scope. `reason` None means ready to process.
+    `tiff_keys`: `Config.tiff_keys` (OME-TIFF datasets that may be claimed)."""
     from opym.dealias_lane import raw_timepoint_present
     from opym.discovery import group_channel_zarr_stores
     from opym.metadata import resolve_zarr_z_step
-    from opym.store import once_product
     from opym.utils import dsr_shape_zyx
 
     key = row["dataset_key"]
     leaf, master = Path(row["leaf_dir"]), Path(row["master_file"])
     c = Candidate(key=key, leaf=leaf, label=label, acq_date=_acq_date(key, row.get("discovered_at")))
+    if master.name.lower().endswith(TIFF_SUFFIXES):
+        c.raw_kind = RAW_TIFF
     if label == "delete":
         c.reason = "delete"
         return c
+    if c.raw_kind == RAW_TIFF:
+        return _evaluate_tiff(c, master, tiff_keys or set(), act, settle_s)
     if not master.name.endswith(".ome.zarr"):
-        c.reason = "OME-TIFF raw (the lane reads zarr only)"
+        c.reason = f"unsupported raw ({master.name} is neither OME-Zarr nor OME-TIFF)"
         return c
     raw_dir = master.parent
     if raw_dir not in store_groups:
@@ -740,25 +954,10 @@ def evaluate(row: dict, label: str | None, act: Activity, settle_s: float, store
         c.reason = "no complete timepoint"
         return c
     c.n_t_used, c.short = n, n < c.n_t_declared
-    c.std, c.tmp, c.prod = product_paths(leaf)
-    c.old_exists = c.std.exists() or c.std.is_symlink()
-    if c.old_exists:
-        c.old_layout = _store_layout(c.std)
-        c.old_t = store_t(c.std)
-        c.old_is_once = once_product(c.std) is not None
+    _product_state(c)
     raw_zyx = tps[0][2]["shape"][1:]
     zyx = dsr_shape_zyx(tuple(raw_zyx), c.z_step)
     c.est_bytes = int(n * c.n_c * zyx[0] * zyx[1] * zyx[2] * ONCE_BYTES_PER_L0_VOXEL)
-    base = c.std.parent.parent
-    for p in (
-        base / "decon_stage" / "Decon" / "DSR_decon",
-        c.std.parent / f"{leaf.name}_dsr.cxc",
-        c.std.parent / "viewer_export.json",
-        c.std.parent / f"{leaf.name}_dsr.align.json",
-        base / "zarr_mirror",
-    ):
-        if p.exists():
-            c.left.append(str(p))
     if c.std.is_symlink():
         c.reason = "standard product path is a symlink"
         return c
@@ -779,7 +978,7 @@ def scan(cfg: Config, labels: dict | None = None, act: Activity | None = None) -
     out = []
     for r in rows:
         try:
-            out.append(evaluate(r, labels.get(r["dataset_key"]), act, cfg.settle_s, groups))
+            out.append(evaluate(r, labels.get(r["dataset_key"]), act, cfg.settle_s, groups, cfg.tiff_keys))
         except Exception as e:  # noqa: BLE001 - one unreadable dataset must not stop the scan
             c = Candidate(r["dataset_key"], Path(r["leaf_dir"]), labels.get(r["dataset_key"]), "")
             c.reason = f"scan error: {type(e).__name__}: {e}"
@@ -885,22 +1084,29 @@ class ProdLane:
         return self._loaded
 
     def run(self, raw_stores, out_store, *, out_root, n_timepoints, gate, on_progress, provenance) -> LaneOutcome:
+        """`raw_stores`: the channel stores, or one OME-TIFF master (`is_tiff_stores`),
+        opened here (`open_tiff_source`, not cached) and passed as the lane's source."""
         from opym.dealias_lane import run_once_prod
 
         psf, decon = self._load()
-        res = run_once_prod(
-            raw_stores,
-            out_store,
-            psf=psf,
-            decon=decon,
-            out_root=out_root,
-            allow_dataset_tree=True,
-            n_timepoints=n_timepoints,
-            gate=gate,
-            on_progress=on_progress,
-            provenance=provenance,
-            device=self.device,
-        )
+        src = open_tiff_source(Path(raw_stores[0]), cached=False) if is_tiff_stores(raw_stores) else None
+        try:
+            res = run_once_prod(
+                raw_stores if src is None else src,
+                out_store,
+                psf=psf,
+                decon=decon,
+                out_root=out_root,
+                allow_dataset_tree=True,
+                n_timepoints=n_timepoints,
+                gate=gate,
+                on_progress=on_progress,
+                provenance=provenance,
+                device=self.device,
+            )
+        finally:
+            if src is not None:
+                src.close()
         return LaneOutcome(complete=bool(res.complete), missing=list(res.missing))
 
     def free_memory(self, *, drop: bool = False) -> None:
@@ -1081,6 +1287,144 @@ def verify_product(store: Path, *, route_version: str, n_t: int, n_c: int) -> st
     return sha
 
 
+def _pyramid(store: Path):
+    """(zarr group, [(level path, shape), ...] finest first) of a product's DSR image,
+    legacy or processed layout."""
+    from opym.store import image_group
+
+    g = image_group(store)
+    levels = []
+    for ds in g.attrs["multiscales"][0]["datasets"]:
+        levels.append((ds["path"], tuple(int(s) for s in g[ds["path"]].shape)))
+    return g, levels
+
+
+def _detail(v, box: int):
+    """`v` (float32) minus its `box`-wide box mean: what is left is the structure finer
+    than `box` voxels, so a large blob (a cell centred in z) does not decide r."""
+    import numpy as np
+    from scipy.ndimage import uniform_filter
+
+    v = np.asarray(v, dtype=np.float32)
+    return v - uniform_filter(v, box, mode="nearest")
+
+
+def _pearson(a, b, da, db, box: int) -> float | None:
+    """Pearson r of the details `da`, `db` over the voxels both volumes `a`, `b` hold
+    (> 0), at least `box` // 2 voxels inside that support (the edge's own detail
+    left out); None if fewer than 64 voxels remain."""
+    import numpy as np
+    from scipy.ndimage import uniform_filter
+
+    m = uniform_filter(((a > 0) & (b > 0)).astype(np.float32), box, mode="constant") > 0.999
+    if int(m.sum()) < 64:
+        return None
+    x = da[m] - da[m].mean()
+    y = db[m] - db[m].mean()
+    den = math.sqrt(float(np.dot(x, x)) * float(np.dot(y, y)))
+    return float(np.dot(x, y) / den) if den > 0 else 0.0
+
+
+def _shift_zyx(a, b) -> list[int]:
+    """Integer shift of `a` relative to `b` at the cross-correlation peak (FFT)."""
+    import numpy as np
+
+    fa = np.fft.rfftn(a - a.mean())
+    fb = np.fft.rfftn(b - b.mean())
+    cc = np.fft.irfftn(fa * np.conj(fb), s=a.shape, axes=tuple(range(a.ndim)))
+    peak = np.unravel_index(int(np.argmax(cc)), cc.shape)
+    return [int(p if p <= s // 2 else p - s) for p, s in zip(peak, cc.shape, strict=True)]
+
+
+def orientation_numbers(new: Path, old: Path, timepoints, *, level: int = ORIENT_LEVEL, box: int = ORIENT_BOX) -> dict:
+    """The once product `new` against the old product `old` on the same grid, per
+    (t, c) for `timepoints` and every channel, at pyramid `level` (each level a 2x
+    mean of the one above, so a low-passed, downsampled view): Pearson r of the
+    detail finer than `box` voxels (`_detail`, `_pearson`) for the true pairing and
+    for the negative controls, the once volume y-mirrored, z-mirrored and transposed
+    (y, x) (on the centred square in y, x, whose true r is also given), plus the
+    cross-correlation shift (information only). `margin` per volume: the smallest gap
+    between the true r and a control's r on the same voxels."""
+    g_new, lv_new = _pyramid(new)
+    g_old, lv_old = _pyramid(old)
+    if level >= min(len(lv_new), len(lv_old)) or lv_new[level][1][2:] != lv_old[level][1][2:]:
+        return {"error": f"no pyramid level {level} of the same shape in both (new {lv_new}, old {lv_old})"}
+    a_new, a_old = g_new[lv_new[level][0]], g_old[lv_old[level][0]]
+    n_c = min(int(a_new.shape[1]), int(a_old.shape[1]))
+    rows = []
+    for t in timepoints:
+        for c in range(n_c):
+            v, o = a_new[int(t), c], a_old[int(t), c]
+            dv, do = _detail(v, box), _detail(o, box)
+            s = min(v.shape[1], v.shape[2])
+            y0, x0 = (v.shape[1] - s) // 2, (v.shape[2] - s) // 2
+            sq = (slice(None), slice(y0, y0 + s), slice(x0, x0 + s))
+            ym, zm = (slice(None), slice(None, None, -1)), slice(None, None, -1)
+            r = {
+                "t": int(t),
+                "c": c,
+                "r_true": _pearson(v, o, dv, do, box),
+                "r_true_square": _pearson(v[sq], o[sq], dv[sq], do[sq], box),
+                "r_ymirror": _pearson(v[ym], o, dv[ym], do, box),
+                "r_zmirror": _pearson(v[zm], o, dv[zm], do, box),
+                "r_transpose": _pearson(v[sq].transpose(0, 2, 1), o[sq], dv[sq].transpose(0, 2, 1), do[sq], box),
+                "shift_zyx": _shift_zyx(dv, do),
+            }
+            gaps = [
+                ref - r[k]
+                for k, ref in (
+                    ("r_ymirror", r["r_true"]),
+                    ("r_zmirror", r["r_true"]),
+                    ("r_transpose", r["r_true_square"]),
+                )
+                if r[k] is not None and ref is not None
+            ]
+            r["margin"] = min(gaps) if gaps and r["r_true"] is not None else None
+            rows.append(r)
+    return {
+        "level": level,
+        "level_shape_zyx": list(lv_new[level][1][2:]),
+        "detail_box": box,
+        "timepoints": [int(t) for t in timepoints],
+        "n_c": n_c,
+        "volumes": rows,
+    }
+
+
+def orientation_check(new: Path, old: Path, n_t: int) -> dict:
+    """Required before an OME-TIFF dataset's swap: `orientation_numbers` at the first,
+    middle and last timepoint both products hold, judged by `ORIENT_R_MIN` and
+    `ORIENT_MARGIN` on the worst volume. The numbers plus `passed` and `summary`."""
+    from opym.store import frame_count
+
+    n = min(int(n_t), frame_count(old) or 0)
+    ts = sorted({0, (n - 1) // 2, n - 1}) if n > 0 else []
+    res = {"r_min": ORIENT_R_MIN, "margin_min": ORIENT_MARGIN}
+    if not ts:
+        return dict(res, passed=False, summary=f"the old product has no timepoint ({old})")
+    res.update(orientation_numbers(new, old, ts[:ORIENT_TIMES], level=ORIENT_LEVEL, box=ORIENT_BOX))
+    if "error" in res:
+        return dict(res, passed=False, summary=res["error"])
+    vols = res["volumes"]
+    r_true = [v["r_true"] for v in vols]
+    margins = [v["margin"] for v in vols]
+    if not vols or any(x is None for x in r_true + margins):
+        return dict(res, passed=False, summary="too few shared voxels to correlate in some volume")
+    worst = min(vols, key=lambda v: v["margin"])
+    negs = ", ".join(
+        f"{k[2:]} {worst[k]:.3f}" for k in ("r_ymirror", "r_zmirror", "r_transpose") if worst[k] is not None
+    )
+    res["r_true_worst"] = min(r_true)
+    res["margin_worst"] = min(margins)
+    res["passed"] = min(r_true) >= ORIENT_R_MIN and min(margins) >= ORIENT_MARGIN
+    res["summary"] = (
+        f"r_true {min(r_true):.3f} (worst of {len(vols)} volumes, level {res['level']}), "
+        f"margin {min(margins):.3f} (t={worst['t']} c={worst['c']}: true {worst['r_true']:.3f}, {negs}); "
+        f"need r_true >= {ORIENT_R_MIN} and margin >= {ORIENT_MARGIN}"
+    )
+    return res
+
+
 def release_refusals(row: dict, act: Activity, settle_s: float) -> list[str]:
     """Every reason not to remove `row['prod_path']` (D11 step 5); empty means go."""
     from opym.store import once_product
@@ -1200,6 +1544,7 @@ class Runner:
                     "z_step": cand.z_step,
                     "n_c": cand.n_c,
                     "raw_stores": json.dumps([str(s) for s in cand.stores]),
+                    "raw_kind": cand.raw_kind,
                 }
                 if cand.n_t_used is not None:
                     fields.update(
@@ -1496,6 +1841,8 @@ class Runner:
             old = json.loads(row.get("provenance") or "null")
         except ValueError:
             old = None
+        if isinstance(old, dict):
+            old.pop("orientation_check", None)  # added after a write (OME-TIFF), not a lane input
         if tmp.exists() and isinstance(old, dict) and old != prov:
             keys = sorted(k for k in old.keys() | prov.keys() if old.get(k) != prov.get(k))
             changed = ", ".join(f"{k}: {old.get(k)} -> {prov.get(k)}" for k in keys)
@@ -1522,7 +1869,8 @@ class Runner:
                     provenance=prov,
                 )
             except Exception as e:
-                if type(e).__name__ != "LaneRefused":  # opym.dealias_lane.LaneRefused
+                # opym.dealias_lane.LaneRefused, or a subclass (opym.dealias_tiff.TiffRefused)
+                if not any(k.__name__ == "LaneRefused" for k in type(e).__mro__):
                     raise
                 # a half-written store with other pixel inputs (route version, settings, PSF, decon
                 # parameters, T) or not the lane's: never mixed, never removed. Other commits resume.
@@ -1586,7 +1934,47 @@ class Runner:
             event=("written", tmp, None, nbytes, f"verified, marker sha1 {sha}"),
         )
         self._log(f"{key}: written and verified ({nbytes / 1e9:.1f} GB)")
-        return self.ledger.get(key)
+        row = self.ledger.get(key)
+        if row.get("raw_kind") == RAW_TIFF and not self._orientation_ok(row, tmp, std):
+            return None
+        return row
+
+    def _orientation_ok(self, row: dict, tmp: Path, std: Path) -> bool:
+        """OME-TIFF only, before any swap: the once product at `tmp` against the old
+        product at `std` (`orientation_check`). The numbers go in the ledger
+        (`orient_check`, the `provenance` column's `orientation_check`, an event); a
+        failure holds the dataset (`held`, reason `orientation check failed: ...`,
+        nothing renamed, the temporary kept; `retry` checks again). A pass recorded for
+        this marker is not recomputed."""
+        key, sha = row["key"], row["marker_sha1"]
+        try:
+            done = json.loads(row.get("orient_check") or "null")
+        except ValueError:
+            done = None
+        if isinstance(done, dict) and done.get("passed") is True and done.get("marker_sha1") == sha:
+            return True
+        self.ledger.heartbeat(self.worker, self.gpu, "checking orientation", key)
+        if not std.is_dir() or std.is_symlink():
+            res = {"passed": False, "summary": f"no old product at {std} to check against"}
+        else:
+            res = orientation_check(tmp, std, row["n_t_used"])
+        res = dict(res, marker_sha1=sha, new=str(tmp), old=str(std), at=_now_iso())
+        try:
+            prov = json.loads(row.get("provenance") or "null")
+        except ValueError:
+            prov = None
+        prov = dict(prov if isinstance(prov, dict) else {}, orientation_check=res)
+        verdict = "passed" if res["passed"] else "FAILED"
+        self._log(f"{key}: orientation check {verdict}: {res['summary']}")
+        fields = {"orient_check": json.dumps(res), "provenance": json.dumps(prov)}
+        event = ("orientation-check", tmp, std, None, f"{verdict}: {res['summary']}")
+        if res["passed"]:
+            self.ledger.update(key, event=event, **fields)
+            return True
+        why = f"{ORIENT_HELD}: {res['summary']}"
+        self.ledger.update(key, state="held", reason=why, failed_state="written", owner=None, event=event, **fields)
+        self.ledger.event(key, "held", None, None, None, f"{why}; nothing renamed, {tmp} kept")
+        return False
 
     def _skip_uncovered(self, row: dict, std: Path, tmp: Path) -> bool:
         """True (and the row skipped, sticky, nothing renamed) when the once product
@@ -1620,6 +2008,8 @@ class Runner:
             return None
         # the old product as it is now (it may have changed while the row waited at written)
         if self._skip_uncovered(row, std, tmp):
+            return None
+        if row.get("raw_kind") == RAW_TIFF and not self._orientation_ok(row, tmp, std):
             return None
         deleted = self._label_is_delete(row)  # re-read immediately before the swap
         if deleted is None:
@@ -1670,6 +2060,7 @@ class Runner:
             if deleted:
                 self._hold_delete(row)
                 return
+            self.ledger.heartbeat(self.worker, self.gpu, "rebuilding mip_movies", key)
             movies = self._rebuild(Path(row["leaf"]), Path(row["std_path"]))
             self.ledger.event(key, "mip_movies", None, movies, None, "rebuilt from the once product")
             if not row["old_existed"]:
@@ -1677,13 +2068,18 @@ class Runner:
                     key, state="done", owner=None, done_at=_now_iso(), event=("done", None, None, None, None)
                 )
                 return
-            if self.cfg.keep_old or key in self.cfg.hold:
-                why = "OPYM_ONCE_HOLD" if key in self.cfg.hold else "OPYM_ONCE_KEEP_OLD"
+            tiff_hold = self.cfg.tiff_hold and row.get("raw_kind") == RAW_TIFF
+            if self.cfg.keep_old or key in self.cfg.hold or tiff_hold:
+                if key in self.cfg.hold:
+                    why = "OPYM_ONCE_HOLD"
+                else:
+                    why = "OPYM_ONCE_KEEP_OLD" if self.cfg.keep_old else "OPYM_ONCE_TIFF_HOLD"
                 self.ledger.update(
                     key, state="hold_old", owner=None, event=("hold_old", row["prod_path"], None, None, why)
                 )
                 self._log(f"{key}: old product kept ({why}); `release-old` removes it")
                 return
+        self.ledger.heartbeat(self.worker, self.gpu, "releasing the old product", key)
         self.release(self.ledger.get(key))
 
     def release(self, row: dict, *, operator: bool = False) -> bool:
@@ -1728,11 +2124,15 @@ class Runner:
         return True
 
     def process(self, row: dict) -> None:
-        """Take a claimed row from its state to the next resting state."""
+        """Take a claimed row from its state to the next resting state. Each step
+        names itself in the workers row (`status`); the lane's gate refreshes it per
+        timepoint while writing."""
         state = row["state"]
         if state == "running":
+            self.ledger.heartbeat(self.worker, self.gpu, "preparing", row["key"])
             if not self.write(row):
                 return
+            self.ledger.heartbeat(self.worker, self.gpu, "verifying", row["key"])
             row = self.verify(self.ledger.get(row["key"]))
             if row is None:
                 return
@@ -1748,6 +2148,7 @@ class Runner:
                     row["key"], owner=None, reason=f"swap held: {held}", event=("swap-held", None, None, None, held)
                 )
                 return
+            self.ledger.heartbeat(self.worker, self.gpu, "swapping", row["key"])
             row = self.swap(row)
             if row is None:
                 return
@@ -1834,6 +2235,8 @@ class Runner:
                 cur = self.ledger.get(row["key"])
                 if cur and cur["owner"] == self.worker:
                     self.ledger.update(row["key"], owner=None)
+                # between datasets: not the last one's line (a VRAM or queue wait says so next)
+                self.ledger.heartbeat(self.worker, self.gpu, "idle: claiming the next dataset")
         self.ledger.heartbeat(self.worker, self.gpu, "stopped")
 
     def release_old(self, key: str) -> bool:
@@ -1912,6 +2315,8 @@ def build_status(ledger: Ledger, cfg: Config) -> dict:
             "hold": sorted(cfg.hold),
             "only": sorted(cfg.only) if cfg.only else None,
             "swap": cfg.swap,
+            "tiff_keys": sorted(cfg.tiff_keys),
+            "tiff_hold": cfg.tiff_hold,
             "min_free_vram_gb": cfg.min_free_vram_gb,
         },
         "counts": counts,
@@ -2000,14 +2405,20 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
 
     p(f"once roll plan (dry run; nothing written)  registry {cfg.registry}  triage {cfg.triage}")
     for i, c in enumerate(todo, 1):
-        hold = cfg.keep_old or c.key in cfg.hold
+        tiff = c.raw_kind == RAW_TIFF
+        hold = cfg.keep_old or c.key in cfg.hold or (tiff and cfg.tiff_hold)
         short = f" finished short: {c.n_t_used} of {c.n_t_declared}" if c.short else ""
-        p(f"{i:4d}. [{c.label or 'none'}] {c.key}  {c.n_c} ch x {c.n_t_used} t{short}, ~{c.est_bytes / 1e9:.1f} GB")
+        raw = f"  OME-TIFF raw ({c.crop_source})" if tiff else ""
+        size = f"{c.n_c} ch x {c.n_t_used} t{short}, ~{c.est_bytes / 1e9:.1f} GB"
+        p(f"{i:4d}. [{c.label or 'none'}] {c.key}{raw}  {size}")
         p(f"      write   {c.tmp}")
         uncovered = coverage_refusal(c.std, c.n_t_used, c.n_c) if c.old_exists else None
         if uncovered:
             p(f"      STOP    {uncovered}: written, never swapped")
             continue
+        if tiff:
+            need = f"r >= {ORIENT_R_MIN}, margin >= {ORIENT_MARGIN}"
+            p(f"      check   orientation against {c.std.name} ({need}; else held)")
         if c.old_exists:
             p(f"      swap    {c.std} -> {c.prod.name}  ({c.old_layout}, {c.old_t} t)")
         p(f"      swap    {c.tmp} -> {c.std.name}")
@@ -2020,9 +2431,13 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
     p()
     p(f"totals: {len(todo)} datasets, {vols} volumes, ~{nbytes / 1e12:.2f} TB projected (once products)")
     by_label: dict[str, int] = {}
+    by_raw: dict[str, dict[str, int]] = {}
     for c in todo:
         by_label[c.label or "none"] = by_label.get(c.label or "none", 0) + 1
+        per = by_raw.setdefault(c.label or "none", {})
+        per[c.raw_kind] = per.get(c.raw_kind, 0) + 1
     p(f"by label: {by_label}")
+    p(f"by label and raw: {by_raw}")
     held = "OPYM_ONCE_SWAP=0" if not cfg.swap else swap_gate(systemctl)
     p(f"swaps: {'held now: ' + held if held else 'allowed now'}")
     p(f"mirrored-handedness datasets: {MIRRORED_HANDEDNESS}")
@@ -2036,9 +2451,41 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
     for why, keys in sorted(reasons.items(), key=lambda kv: -len(kv[1])):
         p(f"  {len(keys):4d}  {why}")
     for c in skipped:
-        if c.reason != "delete" and not c.reason.startswith("OME-TIFF"):
+        if c.reason != "delete" and c.raw_kind != RAW_TIFF:
             p(f"        [{c.label or 'none'}] {c.key}: {c.reason}")
+    _plan_tiff(cfg, cands, p)
     return {"datasets": len(todo), "volumes": vols, "bytes": nbytes, "skipped": len(skipped)}
+
+
+def _plan_tiff(cfg: Config, cands: list[Candidate], p: Callable[[str], None]) -> None:
+    """`plan`'s OME-TIFF section: the keep/interrogate ones the roll does not take (each
+    with its reason), and the unlabelled ones apart, as totals for the user's word."""
+    keys = "every keep/interrogate one (*)" if TIFF_ALL in cfg.tiff_keys else (sorted(cfg.tiff_keys) or "none")
+    tiff = [c for c in cands if c.raw_kind == RAW_TIFF and c.reason != "delete"]
+    p()
+    p(f"OME-TIFF raw: {len(tiff)} datasets; OPYM_ONCE_TIFF_KEYS {keys}; old product kept (hold_old): {cfg.tiff_hold}")
+    labelled = [c for c in tiff if c.label in TIFF_LABELS]
+    ready = [c for c in labelled if c.reason is None]
+    p(f"  keep/interrogate: {len(labelled)}; queued above: {len(ready)}; not taken: {len(labelled) - len(ready)}")
+    for c in labelled:
+        if c.reason is not None:
+            step = f"{c.z_step:g} um" if c.z_step else "step ?"
+            size = (
+                f"{c.n_c} ch x {c.n_t_declared} t, ~{c.est_bytes / 1e9:.0f} GB" if c.n_t_declared else "size not read"
+            )
+            p(f"        [{c.label}] {c.key}  ({step}, {size}): {c.reason}")
+    unl = [c for c in tiff if c.label not in TIFF_LABELS]
+    for name, group in (
+        (f"step >= {MIN_STEP_UM} um", [c for c in unl if c.z_step is not None and c.z_step >= MIN_STEP_UM]),
+        ("finer or unknown step", [c for c in unl if c.z_step is None or c.z_step < MIN_STEP_UM]),
+    ):
+        grid = [c for c in group if c.n_t_declared]
+        vols = sum(c.n_t_declared * c.n_c for c in grid)
+        nbytes = sum(c.est_bytes for c in grid)
+        p(
+            f"  unlabelled, {name} (never taken; needs the user's word): {len(group)} datasets "
+            f"({len(grid)} with an old product grid), {vols} volumes, ~{nbytes / 1e12:.2f} TB projected"
+        )
 
 
 # --- the service ---------------------------------------------------------------------------
@@ -2078,7 +2525,8 @@ def run_service(cfg: Config) -> int:
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     runner = Runner(cfg)
     log(
-        f"start: ledger {cfg.ledger}, GPUs {cfg.gpus}, swap {cfg.swap}, keep_old {cfg.keep_old}, hold {sorted(cfg.hold)}"
+        f"start: ledger {cfg.ledger}, GPUs {cfg.gpus}, swap {cfg.swap}, keep_old {cfg.keep_old}, "
+        f"hold {sorted(cfg.hold)}, OME-TIFF keys {sorted(cfg.tiff_keys) or 'none'} (hold old {cfg.tiff_hold})"
     )
     runner.reconcile()
     cands = runner.sync_scan()
