@@ -48,6 +48,7 @@ from backfill.pipeline import (
     decon_provenance_matches,
     detect_rois,
     dsr_output_dir,
+    honour_once_product,
     log_grandfathered_decon_datasets,
     process_crop_and_submit,
     process_zarr_precropped_dataset,
@@ -361,11 +362,16 @@ def _run_mip_encode_locked(
         # lives regardless of which one ran first.
         movies_dir = mip_movies_dir(resolve_output_base(ds.leaf_dir))
         store = processed_store_for(ds)
-        if store is not None and not _deskew_result_is(registry, ds, store):
+        if (
+            store is not None
+            and not _deskew_result_is(registry, ds, store)
+            and honour_once_product(ds, registry) is None
+        ):
             # The live lane left this store, but batch deskew made the result
             # (e.g. the stream got 0 of 100 timepoints, then the SSH backfill
             # brought the run in whole, 2026-10-24): the store is stale, and
-            # the viewer export below replaces it.
+            # the viewer export below replaces it. A once product (D10) is
+            # never stale: honouring it records it as the deskew output.
             store = None
         if store is not None:
             # The one-format live lane's processed OME-Zarr: MIPs from its

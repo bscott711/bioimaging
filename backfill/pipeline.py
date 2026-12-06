@@ -71,6 +71,13 @@ from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing ca
 )
 from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
 
+try:
+    from opym.store import once_product
+except ImportError:  # opym before the once roll (D10): it cannot write a once product either
+
+    def once_product(store) -> dict | None:  # type: ignore[misc]
+        return None
+
 
 
 class DatasetProcessingError(Exception):
@@ -1159,6 +1166,8 @@ def decon_provenance_matches(registry, dataset_key: str, psf: Path | None) -> bo
     silent-skip failure mode as PetaKit5D's own `if exist(deconFullpath,
     'file')`.
     """
+    if once_row_is_current(registry, dataset_key):
+        return True  # D10: a once product is not ours to redo, whatever the PSF or settings
     recorded_psf = registry.get_decon_psf(dataset_key)
     if recorded_psf != (str(psf) if psf else None):
         return False
@@ -1413,6 +1422,48 @@ def processed_store_for(ds: LeafDataset) -> Path | None:
     return store if is_processed_store(store) else None
 
 
+# Registry `decon_params` of a dataset whose output is a once product
+# (`once:<route_version>`): never equal to `decon_params_fingerprint()`, so
+# only the marker check below makes such a row current.
+ONCE_PARAMS_PREFIX = "once:"
+
+
+def honour_once_product(ds: LeafDataset, registry: StatusRegistry) -> dict | None:
+    """D10: the dataset's standard store is a once product (opym's de-aliasing
+    lane; `opym.store.once_product` reads the marker inside the store). Then
+    the store IS the result: record deskew `done` with it as the output and
+    `decon_params = once:<route_version>`, and return the marker. The caller
+    neither submits, cleans nor exports over it. None when it is not one.
+
+    Stays true across a PSF or parameter change, `OPYM_FULL_DECON_FINGERPRINT`
+    or a later store backfill: the marker, not the registry, decides."""
+    store = processed_store_for(ds)
+    marker = once_product(store) if store is not None else None
+    if marker is None:
+        return None
+    tag = f"{ONCE_PARAMS_PREFIX}{marker.get('route_version', '?')}"
+    row = registry.get_stage(ds.dataset_key, "deskew") or {}
+    if not (
+        row.get("status") == "done"
+        and row.get("output_path") == str(store)
+        and registry.get_decon_params(ds.dataset_key) == tag
+    ):
+        registry.set_decon_params(ds.dataset_key, tag)
+        registry.finish_stage(ds.dataset_key, "deskew", status="done", output_path=str(store))
+    log_once(ds.dataset_key, f"{ds.dataset_key}: {store.name} is a once product ({tag}), left as it is")
+    return marker
+
+
+def once_row_is_current(registry, dataset_key: str) -> bool:
+    """A row `honour_once_product` recorded whose store still carries the
+    marker. A store released or replaced since falls back to the normal
+    provenance check (and its `once:` params then mismatch, so it re-submits)."""
+    if not (registry.get_decon_params(dataset_key) or "").startswith(ONCE_PARAMS_PREFIX):
+        return False
+    out = (registry.get_stage(dataset_key, "deskew") or {}).get("output_path")
+    return bool(out) and once_product(Path(out)) is not None
+
+
 def parse_dsr_frame_names(dsr_dir: Path) -> set[tuple[int, int]]:
     """(channel, timepoint) of every `<prefix>_C<c>_T<t>.tif` DSR frame."""
     out = set()
@@ -1450,6 +1501,8 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     `backfill/cli.py`) -- i.e. still fully within `ds.leaf_dir`, never
     colliding with a sibling dataset sharing the same raw directory.
     """
+    if honour_once_product(ds, registry) is not None:
+        return None
     decon_psf = resolve_decon_psf()
     if registry.is_stage_done(ds.dataset_key, "deskew") and decon_provenance_matches(
         registry, ds.dataset_key, decon_psf

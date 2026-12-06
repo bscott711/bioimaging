@@ -1,0 +1,68 @@
+[Unit]
+Description=opym-once-roll: once_prod products for every in-scope dataset (backfill.once_roll)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/science/bioimaging
+Environment=OPYM_BACKFILL_REGISTRY_PATH=/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill/registry.sqlite3
+# The same PSF as opym-backfill and opym-receive (one file, deploy/opym-decon.env); a
+# missing file stops the unit; an empty or wrong path makes `run` exit 2 (not restarted).
+EnvironmentFile=%h/.config/systemd/user/opym-decon.env
+# The ledger (source of truth, SQLite WAL) on persistent disk; status.json and the
+# instance lock sit beside it.
+Environment=OPYM_ONCE_LEDGER=/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill/once_roll/ledger.sqlite3
+# One worker process per GPU (CUDA_VISIBLE_DEVICES set per worker, PCI bus order as
+# nvidia-smi). To add or remove a GPU: change this list and restart this unit only.
+Environment=OPYM_ONCE_GPUS=0,1
+# A worker waits (never crashes) before each dataset until its GPU has this much free.
+Environment=OPYM_ONCE_MIN_FREE_GB=40
+Environment=CUDA_DEVICE_ORDER=PCI_BUS_ID
+# Canary flags (set them in a drop-in, `systemctl --user edit opym-once-roll`, not here):
+#   OPYM_ONCE_ONLY=<key>,<key>   process only these dataset keys
+#   OPYM_ONCE_HOLD=<key>,<key>   swap these but keep their old product (hold_old)
+#   OPYM_ONCE_KEEP_OLD=1         keep every old product
+#   OPYM_ONCE_SWAP=0             write and verify only; no swap (state written)
+# D10's deploy order is enforced in code, not here: the runner swaps only while
+# `backfill.pipeline.honour_once_product` imports from this checkout and opym-backfill is
+# active and entered that state after this checkout's backfill/pipeline.py (and opym's
+# store.py) last changed (`systemctl --user show opym-backfill`). Otherwise datasets
+# wait at `written` and the log says why; they swap once opym-backfill is restarted.
+# Without this, print() to a file is block-buffered and the log lags.
+Environment=PYTHONUNBUFFERED=1
+# Transparent huge pages: numpy madvises every array over 4 MB for huge pages, and
+# with this host's THP defrag=madvise each first touch can stall in direct
+# compaction (see opym-backfill.service). Opt out.
+Environment=NUMPY_MADVISE_HUGEPAGE=0
+# Background work: the live lane outranks it on the GPU through the gate (while a live
+# or warm lease, a stream session or a queued live ticket exists, a worker stops its
+# dataset cleanly, frees its GPU memory, waits, then resumes it); on the CPU, by nice.
+Nice=10
+# Its own venv (scripts/build_once_venv.sh: torch cu128, omw_torch at a recorded
+# commit, opym editable from ../opym_local), run directly: no `uv run`, no re-sync.
+ExecStart=%h/projects/science/bioimaging/.venv-once/bin/python -m backfill.once_roll run
+# `systemctl --user stop` sends SIGTERM to the service and its workers (KillMode
+# control-group): each worker's gate returns False before the next timepoint, a
+# swap's two renames finish, a release stops between directories (it is redone with the
+# same checks at the next start), and every process exits 0, so on-failure does not
+# restart it. A stop holds until the next boot; `disable --now` stops it for good.
+Restart=on-failure
+RestartSec=30
+# exit 2: configuration error (no PSF, no GPU listed); restarting would not help
+RestartPreventExitStatus=2
+KillSignal=SIGTERM
+# One timepoint plus a swap must fit: measured 0.68 s per channel-volume end to end
+# (two channels per timepoint) and 8.6 s to prepare a plan (opm-dealias T35, full
+# frame); a stop that lands during a plan waits for it. The renames take
+# milliseconds; mip_movies and the release are skipped or paused on a stop. 120 s
+# leaves more than ten times that for GPFS stalls; past it systemd sends SIGKILL,
+# which loses only the timepoint in flight (the ledger and the store's progress
+# record resume it).
+TimeoutStopSec=120
+# journalctl --user is not readable on this host (see opym-receive.service);
+# logs/opym-*.log is rotated by opym-logrotate.
+StandardOutput=append:%h/projects/science/bioimaging/logs/opym-once-roll.log
+StandardError=append:%h/projects/science/bioimaging/logs/opym-once-roll.log
+
+[Install]
+WantedBy=default.target
