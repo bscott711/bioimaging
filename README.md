@@ -258,8 +258,9 @@ standard product `viewer/<leaf>_dsr.ome.zarr`, replacing the old one.
 **Scope.** Zarr raw, scan step >= 0.4 um, triage label not `delete`, and the raw complete to its
 declared T, or finished short (settled 900 s, not busy, every timepoint of a complete prefix
 present; processed over that prefix, the marker records `n_t_used` and `n_t_declared`).
-Everything else is skipped with a reason: finer step, raw missing, unknown step, OME-TIFF raw,
-delete, a gap inside the prefix, or `waiting: ...` (busy or still arriving; re-checked every scan).
+Everything else is skipped with a reason: finer step, raw missing, unknown step, OME-TIFF raw
+(unless enabled for it, below), delete, a gap inside the prefix, or `waiting: ...` (busy or still
+arriving; re-checked every scan).
 **Order:** labels are re-read from the dashboard's `triage.sqlite3` (read only) at each pick: keep,
 then interrogate, then no label, newest acquisition first within each; an interrupted dataset goes
 first. A dataset newly marked `delete` is dropped from the queue; a done one is left as it is. The
@@ -307,6 +308,41 @@ removed; `retry <key>` (after the label is changed back) takes it on from where 
   verified but wait at `written` (reason `swap held: ...`, a `swap-held` event, and a log line saying
   why); they are swapped once opym-backfill has been restarted. So: pull, restart opym-backfill, then
   (re)start the roll. `plan` prints whether swaps are allowed now.
+
+**OME-TIFF raw** (old Micro-Manager MMStack acquisitions; read only, through
+`opym.dealias_tiff.open_tiff_raw`: the crop and channel map from the directory PetaKit read, the z
+step from `AcqSettings.txt`, nothing written as TIFF). Opt-in per dataset, and held by default:
+- `OPYM_ONCE_TIFF_KEYS` lists the dataset keys the roll may take, or `*` for every one in scope.
+  Default empty: no OME-TIFF dataset is claimed. The zarr roll is not affected by it.
+- Scope: label `keep` or `interrogate` (an unlabelled OME-TIFF dataset is never taken, whatever the
+  keys say), then the zarr rules (step >= 0.4 um, every plane of a timepoint present, the prefix,
+  settled and not busy), an old product to check against, and the once grid equal to the old
+  product's level 0 (shape and 0.136 um voxels), else `skipped` (`grid differs from old product`).
+  A MATLAB hand crop is taken only when its grid matches. In the queue they sort like zarr ones
+  (keep, then interrogate, newest first), so they run before unlabelled zarr datasets.
+- **Orientation check**, after the write and again before the swap (`orientation_check`): the once
+  product against the old product at the first, middle and last timepoint, every channel, on pyramid
+  level 2 (4x downsampled by means), comparing the detail finer than 1.6 um (each volume minus its
+  3-voxel box mean) by Pearson r over the voxels both hold. The same r is taken for three negative
+  controls, the once product y-mirrored, z-mirrored and transposed (y, x). Pass only if, in every
+  volume, r >= `ORIENT_R_MIN` (0.5) and r minus the best control's r >= `ORIENT_MARGIN` (0.25). A
+  failure leaves the dataset `held` (reason `orientation check failed: <numbers>`): nothing renamed,
+  the temporary product kept; `retry` checks again. The numbers go into the ledger (`orient_check`,
+  the `provenance` column's `orientation_check`, an `orientation-check` event).
+  Calibration (T62, `decon_sweeps/20261204_dealias/analysis/T62/calibrate.{py,out,json}`): 24 real
+  volumes, 15 zarr (8 datasets, `compare/<id>/once_prod` against `prod`) and 9 OME-TIFF (the T61 trials
+  of three 1.0 um `keep` datasets against their existing products). Correct products scored r 0.580 to
+  0.969, the controls at most 0.382 (a z-mirror of a cell centred in z), margins 0.418 or more; no
+  control would pass 0.5 as a product. The plain-intensity r (no detail filter) let a z-mirror reach
+  0.94, so it is not used.
+- `OPYM_ONCE_TIFF_HOLD` (default `1`): an OME-TIFF swap keeps the old product (`hold_old`) until
+  `release-old <key>`. `0` releases it as for zarr.
+- `plan` lists the keep/interrogate OME-TIFF datasets it does not take, each with its reason, and the
+  unlabelled ones apart (count, volumes, projected bytes from their old products, "needs the user's
+  word").
+- To enable one after the user's word: add its key to `OPYM_ONCE_TIFF_KEYS` in the drop-in
+  (`systemctl --user edit opym-once-roll`), check with `plan` (same environment), restart this unit
+  only. After the canary is judged: `release-old <key>`, then widen the keys (or `*`) and restart.
 
 **Commands** (from the checkout, with the unit's environment; `plan` writes nothing, `status` changes
 no data):
@@ -363,6 +399,8 @@ edit it in a drop-in (`systemctl --user edit opym-once-roll`) and restart this u
 | `OPYM_ONCE_ONLY=<key>,<key>` | Process only these dataset keys (registry `dataset_key`). |
 | `OPYM_ONCE_HOLD=<key>,<key>` | Swap these, but keep their old product (state `hold_old`); `release-old` removes it later. |
 | `OPYM_ONCE_KEEP_OLD=1` | Keep every old product (`hold_old`). |
+| `OPYM_ONCE_TIFF_KEYS=<key>,<key>` or `*` | OME-TIFF raw datasets (keep / interrogate only) the roll may take; default none. |
+| `OPYM_ONCE_TIFF_HOLD=0` | Release the old product of an OME-TIFF dataset after its swap (default `1`: `hold_old`). |
 | `OPYM_ONCE_SWAP=0` | Write and verify only; datasets stop at `written`, nothing is renamed (swaps are also held until opym-backfill runs the guard, above). |
 | `OPYM_ONCE_MIN_FREE_GB`, `OPYM_ONCE_MIN_FREE_DISK_GB`, `OPYM_ONCE_SETTLE_S` | VRAM a worker waits for (default 40), disk reserve in GB (2000), settle time for finished-short datasets (900 s). |
 
