@@ -650,7 +650,12 @@ def submit_deskew_ticket(
     this stage is already fully done -- the orchestrator's Phase B poller
     uses the returned path to know what to watch; None means "nothing to
     watch, already finished."
+
+    A once product at the standard store (D10) is the result, as on the zarr
+    path: recorded, never cleaned, re-submitted or exported over.
     """
+    if honour_once_product(ds, registry) is not None:
+        return None
     decon_psf = resolve_decon_psf()
     if registry.is_stage_done(ds.dataset_key, "deskew") and decon_provenance_matches(
         registry, ds.dataset_key, decon_psf
