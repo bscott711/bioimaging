@@ -16,7 +16,7 @@ only when the user says so. Other-repo ids (BF-, ING-, PROC-) are from the [opym
 | 5 | Provenance | M (cross-repo) | 3; user decision | trustworthy `done` |
 | 6 | Products | M | 1 | none |
 | 7 | Storage triage | M | 1 | none |
-| 8 | psf_tools | S to M | 1 | none |
+| 8 | psf_tools (done 2026-12-16, except PSF-06) | S to M | 1 | none |
 | 9 | Lint, type debt, dead code | S | none | none |
 
 Item 1 is done: bare `pytest` is safe from a worktree (never in the production checkout, never `uv run` there). The command is in [CLAUDE.md](../CLAUDE.md).
@@ -96,6 +96,7 @@ Item 1 is done: bare `pytest` is safe from a worktree (never in the production c
 - Note: the tool never deletes; the PI does. Fix the suggestions before the next delete round.
 
 ## 8. psf_tools
+- Status: DONE 2026-12-16 (PR #57), except PSF-06: no camera crop origin is recorded yet (psf_tools/README.md, Known limits).
 - What: `naparym` (PSF-01, PSF-02) was retired 2026-11-06; anchor the fluorophore regexes and key the extraction-plan cache by
   mtime (PSF-03, PSF-04); deprecate `phase_retrieve_psf` (PSF-05); mark one-off sweeps as non-library and route them
   through lane admission (PSF-08, PSF-13); crop origin with staged volumes (PSF-06); PSF z step from the bead stack
