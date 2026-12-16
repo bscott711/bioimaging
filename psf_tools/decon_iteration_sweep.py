@@ -1,16 +1,30 @@
+"""One-off experiment (NOT library code, not imported by production or tests; review
+PSF-08): 2 x 25 decon iteration counts on one hard-wired dataset, then a deskew of each.
+
+Its Decon_* result folders are written INSIDE that raw dataset. Tickets go through the
+backfill admission lane (`psf_tools._sweep_common`), and completion is watched in the real
+jobs directory (it used to watch `~/petakit_jobs`, which does not exist). The PSF and its
+z-step are required arguments (OR-04: the old 20260622 default was superseded).
+
+  uv run python -m psf_tools.decon_iteration_sweep --psf <psf.tif> --dz-psf <step>
+"""
+import argparse
 import time
 import sys
 from pathlib import Path
 from opym.petakit import submit_remote_decon_job, submit_remote_deskew_job
 
-def main():
+from psf_tools._sweep_common import jobs_base, submit_admitted
+
+
+def main(psf_path, dz_psf):
     target_dir = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0_test")
-    psf_path = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif")
+    psf_path = Path(psf_path)
     # Both z-steps are required by the decon jobType: psf_gen_new decimates the
     # PSF's z by z_step_um/dz_psf, so a guessed default shrinks it silently.
     z_step_um = 0.3   # this dataset's scan step, same value the deskew below uses
-    dz_psf = 0.1      # 20260622_averaged_psf.tif's own z-step
-    base_dir = Path.home() / "petakit_jobs"
+    # dz_psf: the PSF file's own z-step, passed in
+    base_dir = jobs_base()
     
     # Ensure opym is in path if this script runs directly from bioimaging
     
@@ -37,7 +51,8 @@ def main():
         for iters in range(1, 26):
             result_dir = f"Decon_{method}_Iter{iters:02d}"
             
-            ticket = submit_remote_decon_job(
+            ticket = submit_admitted(
+                submit_remote_decon_job,
                 input_target=target_dir,
                 psf_paths=psf_path,
                 iterations=iters,
@@ -88,7 +103,8 @@ def main():
     for t, result_dir in decon_tickets:
         decon_output_dir = target_dir / result_dir
         
-        ticket = submit_remote_deskew_job(
+        ticket = submit_admitted(
+            submit_remote_deskew_job,
             input_target=decon_output_dir,
             sheet_angle_deg=60.0,
             z_step_um=0.3,
@@ -126,4 +142,10 @@ def main():
         time.sleep(2)
 
 if __name__ == '__main__':
-    main()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--psf", type=Path, required=True, help="PSF TIFF to deconvolve with")
+    ap.add_argument("--dz-psf", type=float, required=True, help="z-step the PSF was acquired at, microns")
+    a = ap.parse_args()
+    if not a.psf.is_file():
+        raise SystemExit(f"PSF not found: {a.psf}")
+    main(a.psf, a.dz_psf)

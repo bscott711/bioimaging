@@ -15,6 +15,9 @@ from psf_tools.phase_retrieve_psf import (
     PhaseRetrievalResult,
 )
 
+# retrieve_pupil_phase is deprecated (PSF-05); these tests exercise it on purpose.
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
 NOLL_INDICES = (4, 5, 6, 7, 8, 9, 10, 11)
 
 

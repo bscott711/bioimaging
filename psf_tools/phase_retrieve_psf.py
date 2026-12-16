@@ -1,4 +1,14 @@
-"""Iterative phase-retrieval PSF fitting (Gerchberg-Saxton / Hanser et al. 2004).
+"""DEPRECATED (review PSF-05): use ``psf_tools.fit_synthetic_psf`` instead.
+
+This module models the raw scan axis as detection defocus. The OPM geometry
+derived in ``psf_tools.synthetic_opm_psf`` is the opposite one, so a
+through-focus fit here recovers a pupil for the wrong geometry; the round-trip
+test (``tests/test_phase_retrieve_psf.py``) is self-consistent by construction
+and cannot detect that. Kept, not removed, because ``synthetic_opm_psf`` still
+imports ``zernike_noll`` from here. ``retrieve_pupil_phase`` and the CLI emit a
+``DeprecationWarning``.
+
+Iterative phase-retrieval PSF fitting (Gerchberg-Saxton / Hanser et al. 2004).
 
 Fits a physical pupil-function model (NA, wavelength, refractive index,
 low-order Zernike aberrations) to a measured bead PSF stack -- such as the
@@ -20,6 +30,7 @@ Run as a script: ``uv run python -m psf_tools.phase_retrieve_psf --help``
 
 import argparse
 import json
+import warnings
 from dataclasses import dataclass, field
 from math import factorial
 from pathlib import Path
@@ -207,7 +218,16 @@ def retrieve_pupil_phase(measured_psf, params: PSFModelParams, n_iterations=50,
     well-focused system: the input PSF's Z-centering (from
     ``extract_bead_psf``) is an intensity-centroid convention, not a "true
     focal plane" convention, and the two are degenerate in this model.
+
+    Deprecated (PSF-05): see the module docstring.
     """
+    warnings.warn(
+        "psf_tools.phase_retrieve_psf.retrieve_pupil_phase is deprecated: it treats "
+        "the raw scan axis as detection defocus, the opposite of the OPM geometry in "
+        "psf_tools.synthetic_opm_psf. Use psf_tools.fit_synthetic_psf.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     nz, ny, nx = measured_psf.shape
     z_positions_um = (np.arange(nz) - nz // 2) * params.dz_um
 

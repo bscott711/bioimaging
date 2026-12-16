@@ -16,7 +16,12 @@ Only T=0 is processed (fast; the streaking is already visible in a single
 volume). Everything mirrors the staging/submit/poll pattern already validated in
 ``psf_tools/sweep_deskew_angles.py``.
 
-Run:  uv run python -m psf_tools.omw_rl_comparison --help
+One-off experiment, NOT library code (not imported by production or tests; review PSF-08).
+Output goes next to the raw dataset by default (override with --output-base), and tickets go
+through the backfill admission lane (`psf_tools._sweep_common`). The PSF and its z-step are
+required arguments (OR-04: the old 20260622 default was superseded in production).
+
+Run:  uv run python -m psf_tools.omw_rl_comparison --psf <psf.tif> --psf-dz-um <step> --help
 """
 
 from __future__ import annotations
@@ -33,19 +38,16 @@ from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step  # noqa: E402
 from opym.roi_detect import auto_detect_rois  # noqa: E402
 from opym.petakit import submit_pipeline_job, wait_for_job  # noqa: E402
 from opym.utils import orient_zyx_for_dsr  # noqa: E402
+from opym import lanes  # noqa: E402
+
+from psf_tools._sweep_common import submit_admitted  # noqa: E402
 
 DEFAULT_TARGET = Path(
     "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/"
     "20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0.ome.tif"
 )
-# This bead PSF predates dz_psf metadata tagging, so its z-step is passed
-# explicitly (bead stack acquired at 0.1 um/step). Same PSF used by the
-# validated angle sweep.
-DEFAULT_PSF = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif")
-DEFAULT_PSF_DZ_UM = 0.1
 
 SHM_DIR = Path("/dev/shm/opym_jobs")
-QUEUE_DIR = Path("/dev/shm/petakit_jobs/queue")
 
 
 def build_variants(alpha_sweep: bool) -> list[dict]:
@@ -129,7 +131,8 @@ def run_comparison(
         output_file = output_base / name / "DSR" / f"omwcmp_{name}.zarr"
         output_file.parent.mkdir(parents=True, exist_ok=True)
 
-        job_path = submit_pipeline_job(
+        job_path = submit_admitted(
+            submit_pipeline_job,
             output_file=output_file,
             shm_path=shm_path,
             psf_paths=[str(psf_path)],
@@ -140,7 +143,7 @@ def run_comparison(
             rl_method=v["rl_method"],
             wiener_alpha=v.get("wiener_alpha"),
             save_zarr=True,
-            queue_dir=QUEUE_DIR,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         ok = wait_for_job(job_path, poll_interval=poll_interval)
         print(f"  -> {'OK' if ok else 'FAILED'}: {output_file}")
@@ -173,8 +176,9 @@ def load_dsr(output_file: Path) -> np.ndarray:
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--target", type=Path, default=DEFAULT_TARGET, help="Raw master OME-TIF.")
-    p.add_argument("--psf", type=Path, default=DEFAULT_PSF)
-    p.add_argument("--psf-dz-um", type=float, default=DEFAULT_PSF_DZ_UM)
+    p.add_argument("--psf", type=Path, required=True, help="PSF TIFF to deconvolve with.")
+    p.add_argument("--psf-dz-um", type=float, required=True,
+                   help="z-step the PSF was acquired at, microns (the matching bead stack's step).")
     p.add_argument("--channel", type=int, default=0, help="Camera/channel index to deconvolve.")
     p.add_argument("--roi-side", choices=["top", "bottom"], default="top")
     p.add_argument("--sheet-angle-deg", type=float, default=60.0,

@@ -42,6 +42,12 @@ def wait_for_live_lane(poll_s: float = 15.0) -> None:
         time.sleep(poll_s)
 
 
+def has_all_staged(directory: Path, cell: str, channels, ts) -> bool:
+    """Every `<cell>_C<ch>_T<ttt>.tif` of the wanted channels and timepoints is in ``directory``. Stage reuse used to test
+    ``any(*.tif)``, so a larger ``--ts-around`` than an earlier run skipped staging and failed later on the missing files."""
+    return all((directory / f"{cell}_C{ch}_T{t:03d}.tif").is_file() for ch in channels for t in ts)
+
+
 def train_timepoints(t_star: int, available: list[int], n: int = 5) -> list[int]:
     """Up to ``n`` timepoints spread through the series, ``t_star`` among them (N2V learns the noise of this cell's own frames)."""
     if len(available) <= n:
@@ -83,10 +89,10 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
     T.SPECS[cid] = T.CellSpec(sp.t, sp.cohort_id, sp.stores, sp.z_step_um, sp.reference, sp.channels, tuple(ts))
     T.cell_dir(cid).mkdir(parents=True, exist_ok=True)
     wait_for_live_lane()
-    if not any(T.stage_dir(cid).glob("*.tif")):
+    if not has_all_staged(T.stage_dir(cid), cid, sp.channels, ts):
         T.stage_cell(cid)
     stage_n2v(cid, c, ts, gpu, T.cell_dir(cid) / "n2v_C0.log")
-    if not any(T.stage_dir(cid, T.floor_dir_name("stage_n2v")).glob("*.tif")):
+    if not has_all_staged(T.stage_dir(cid, T.floor_dir_name("stage_n2v")), cid, (0,), ts):
         T.floor_stage(cid, "stage_n2v")
     wait_for_live_lane()
 
@@ -129,11 +135,19 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["run"])
-    ap.add_argument("--cohort", type=Path, default=Path(os.environ.get("OPYM_SEG_ROOT", "")) / "dv2_cohort" / "cells.json")
+    ap.add_argument("--cohort", type=Path, default=None,
+                    help="cells.json written by `seglab dv2-cells`; default $OPYM_SEG_ROOT/dv2_cohort/cells.json")
     ap.add_argument("--cells", required=True, help="comma-separated cohort ids")
     ap.add_argument("--ts-around", type=int, default=0, help="also process this many timepoints either side of T*")
     ap.add_argument("--gpu", default="1")
     a = ap.parse_args(argv)
+    if a.cohort is None:
+        seg_root = os.environ.get("OPYM_SEG_ROOT", "").strip()
+        if not seg_root:
+            ap.error("--cohort not given and OPYM_SEG_ROOT is unset")
+        a.cohort = Path(seg_root) / "dv2_cohort" / "cells.json"
+    if not a.cohort.is_file():
+        ap.error(f"cohort table not found: {a.cohort}")
     table = json.loads(a.cohort.read_text())
     T.load_cohort(a.cohort)
     results = []
