@@ -37,7 +37,12 @@ from pathlib import Path
 from opym import lanes
 from opym.decon_config import decon_params_fingerprint
 from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset
-from opym.ome_zarr_writer import MIP_SERIES, complete_timepoints, image_group, read_progress
+from opym.ome_zarr_writer import (
+    MIP_SERIES,
+    complete_timepoints,
+    image_group,
+    read_progress,
+)
 from opym.registry import StatusRegistry
 from opym.stream.live import LIVE_LATEST_NAME, live_status_is_fresh, read_live_status
 from opym.store import leaf_for_store, mip_movies_dir
@@ -80,7 +85,9 @@ def dataset_for_session(info: dict, roots: list[Path]) -> LeafDataset | None:
     if root is None:
         return None
     labels = info.get("channel_labels") or []
-    raw = tuple(sorted(leaf.parent / f"{leaf.name}_{label}.ome.zarr" for label in labels))
+    raw = tuple(
+        sorted(leaf.parent / f"{leaf.name}_{label}.ome.zarr" for label in labels)
+    )
     return LeafDataset(
         root=root,
         leaf_dir=leaf,
@@ -127,11 +134,19 @@ class LiveIndex:
     def tick(self) -> None:
         now = self.clock()
         info = _read_latest(self.jobs or lanes.jobs_dir())
-        if info and info["session_id"] not in self.sessions and info["session_id"] not in self.finished:
+        if (
+            info
+            and info["session_id"] not in self.sessions
+            and info["session_id"] not in self.finished
+        ):
             ds = dataset_for_session(info, self.roots)
             if ds is not None:
                 self.sessions[info["session_id"]] = _Session(
-                    info=info, ds=ds, store=Path(info["store"]), dsr_dir=Path(info["dsr_dir"]), seen_at=now
+                    info=info,
+                    ds=ds,
+                    store=Path(info["store"]),
+                    dsr_dir=Path(info["dsr_dir"]),
+                    seen_at=now,
                 )
         # Every tracked session, not only the newest: a short one can end
         # after the next has already replaced live_latest.json.
@@ -171,7 +186,10 @@ class LiveIndex:
             return
         ds = s.ds
         self.registry.register_dataset(
-            ds.dataset_key, root=str(ds.root), leaf_dir=str(ds.leaf_dir), master_file=str(ds.master_file)
+            ds.dataset_key,
+            root=str(ds.root),
+            leaf_dir=str(ds.leaf_dir),
+            master_file=str(ds.master_file),
         )
         s.registered = True
         print(f"[live-index] {ds.dataset_key}: registered")
@@ -190,7 +208,9 @@ class LiveIndex:
             arr = image_group(s.store, MIP_SERIES)["0"]
             t = done[-1]
             frames = {f"C{c}": arr[t, c, 0] for c in range(arr.shape[1])}
-            build_poster_from_frames(frames, self._movies_dir(s), name=LIVE_PREVIEW_NAME)
+            build_poster_from_frames(
+                frames, self._movies_dir(s), name=LIVE_PREVIEW_NAME
+            )
             s.preview_t = t
 
     def _movies_dir(self, s: _Session) -> Path:
@@ -199,28 +219,49 @@ class LiveIndex:
     def _finalize(self, s: _Session, status: dict) -> None:
         key = s.ds.dataset_key
         psf = self.decon_psf
-        if psf is None or status.get("decon_psf") != str(psf) or status.get("decon_params") != decon_params_fingerprint():
-            print(f"[live-index] {key}: live provenance differs from the backfill's; left to the batch path")
+        if (
+            psf is None
+            or status.get("decon_psf") != str(psf)
+            or status.get("decon_params") != decon_params_fingerprint()
+        ):
+            print(
+                f"[live-index] {key}: live provenance differs from the backfill's; left to the batch path"
+            )
             return
         if status.get("timepoints_failed"):
-            print(f"[live-index] {key}: live lane failed some timepoints; left to the batch path")
+            print(
+                f"[live-index] {key}: live lane failed some timepoints; left to the batch path"
+            )
             return
         have = complete_timepoints(read_progress(s.store))
         reported = sorted(int(t) for t in status.get("timepoints_done") or [])
         if not reported or not set(reported) <= set(have):
-            print(f"[live-index] {key}: store has {len(have)} of {len(reported)} reported timepoints; left to the batch path")
+            print(
+                f"[live-index] {key}: store has {len(have)} of {len(reported)} reported timepoints; left to the batch path"
+            )
             return
         with MIP_ENCODE_LOCK:
-            if self.registry.is_stage_done(key, "mip_encode") and self.registry.is_stage_done(key, "deskew"):
+            if self.registry.is_stage_done(
+                key, "mip_encode"
+            ) and self.registry.is_stage_done(key, "deskew"):
                 return
             self.registry.set_decon_psf(key, str(psf))
             self.registry.set_decon_params(key, decon_params_fingerprint())
-            self.registry.finish_stage(key, "deskew", status="done", output_path=str(s.store))
+            self.registry.finish_stage(
+                key, "deskew", status="done", output_path=str(s.store)
+            )
             start = time.monotonic()
-            _run_mip_encode(s.ds, self.registry, self.mip_fps, declared_timepoints=s.info.get("num_timepoints"))
+            _run_mip_encode(
+                s.ds,
+                self.registry,
+                self.mip_fps,
+                declared_timepoints=s.info.get("num_timepoints"),
+            )
         if self.registry.is_stage_done(key, "mip_encode"):
             (self._movies_dir(s) / LIVE_PREVIEW_NAME).unlink(missing_ok=True)
-            print(f"[live-index] {key}: session complete, movies in {time.monotonic() - start:.1f}s")
+            print(
+                f"[live-index] {key}: session complete, movies in {time.monotonic() - start:.1f}s"
+            )
 
 
 def start_live_index_thread(
@@ -240,19 +281,30 @@ def start_live_index_thread(
                         # be opened right now (migration lock, GPFS hiccup) is
                         # retried after a sleep instead of ending this thread.
                         index = LiveIndex(
-                            StatusRegistry(registry_path), roots, decon_psf=decon_psf, mip_fps=mip_fps
+                            StatusRegistry(registry_path),
+                            roots,
+                            decon_psf=decon_psf,
+                            mip_fps=mip_fps,
                         )
                     index.tick()
                     last_error = None
                 except Exception as e:  # noqa: BLE001 - the thread must outlive one bad tick
                     # Traceback once per distinct error, one line while it repeats.
-                    detail = f"\n{traceback.format_exc()}" if repr(e) != last_error else ""
+                    detail = (
+                        f"\n{traceback.format_exc()}" if repr(e) != last_error else ""
+                    )
                     last_error = repr(e)
-                    print(f"[live-index] {'tick' if index else 'start'} failed: {e!r}{detail}", flush=True)
+                    print(
+                        f"[live-index] {'tick' if index else 'start'} failed: {e!r}{detail}",
+                        flush=True,
+                    )
                 time.sleep(LIVE_TICK_S)
         except BaseException as e:
-            print(f"[live-index] ERROR: the live index thread has stopped ({e!r}); "
-                  "streamed sessions are no longer followed until the service restarts", flush=True)
+            print(
+                f"[live-index] ERROR: the live index thread has stopped ({e!r}); "
+                "streamed sessions are no longer followed until the service restarts",
+                flush=True,
+            )
             raise
 
     thread = threading.Thread(target=loop, name="live-index", daemon=True)

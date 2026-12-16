@@ -98,7 +98,9 @@ def find_inflight_ticket(queue_dir: Path, data_dir: Path) -> Path | None:
         return None
     candidates: list[Path] = []
     for pattern in ("*.json", ".active_*", ".requeue_*"):
-        candidates.extend(p for p in Path(queue_dir).glob(pattern) if p.suffix == ".json")
+        candidates.extend(
+            p for p in Path(queue_dir).glob(pattern) if p.suffix == ".json"
+        )
     for path in sorted(candidates):
         try:
             found = Path(json.loads(path.read_text())["dataDir"]).resolve()

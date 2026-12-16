@@ -33,7 +33,9 @@ class Env(SimpleNamespace):
 
 def _registry(tmp_path, psf, *, status="done", ticket="old.json"):
     reg = StatusRegistry(tmp_path / "reg.sqlite3")
-    reg.register_dataset("k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m")
+    reg.register_dataset(
+        "k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m"
+    )
     if status == "done":
         reg.finish_stage("k", "deskew", status="done", ticket_path=ticket)
     else:
@@ -50,7 +52,9 @@ def _fake_submit(env):
         env.during.append(
             {
                 "old_output_present": env.old_output.exists(),
-                "aside": sorted(p.name for p in env.old_output_parent.parent.glob("*.superseded-*")),
+                "aside": sorted(
+                    p.name for p in env.old_output_parent.parent.glob("*.superseded-*")
+                ),
             }
         )
         if env.submit_error:
@@ -58,7 +62,9 @@ def _fake_submit(env):
         queue = kw["queue_dir"]
         queue.mkdir(parents=True, exist_ok=True)
         ticket = queue / f"DESKEW_new_{len(env.submitted)}.json"
-        ticket.write_text(json.dumps({"dataDir": str(kw["input_target"]), "parameters": {}}))
+        ticket.write_text(
+            json.dumps({"dataDir": str(kw["input_target"]), "parameters": {}})
+        )
         return ticket
 
     return submit
@@ -79,13 +85,25 @@ def zarr_env(two_channel_store, monkeypatch):  # noqa: F811
     old_output.write_bytes(b"old output")
     (stage / "Decon" / "Masks").mkdir()
     ds = SimpleNamespace(
-        kind=KIND_ZARR_PRECROPPED, leaf_dir=tmp_path, raw_dir=tmp_path, dataset_key="k",
-        master_file=tmp_path / "raw.ome.tif", channel_zarr_paths=tuple(stores),
+        kind=KIND_ZARR_PRECROPPED,
+        leaf_dir=tmp_path,
+        raw_dir=tmp_path,
+        dataset_key="k",
+        master_file=tmp_path / "raw.ome.tif",
+        channel_zarr_paths=tuple(stores),
     )
     reg = _registry(tmp_path, psf)
     env = Env(
-        tmp=tmp_path, psf=psf, ds=ds, reg=reg, stage=stage, old_output=old_output,
-        old_output_parent=stage / "Decon", submitted=[], during=[], submit_error=None,
+        tmp=tmp_path,
+        psf=psf,
+        ds=ds,
+        reg=reg,
+        stage=stage,
+        old_output=old_output,
+        old_output_parent=stage / "Decon",
+        submitted=[],
+        during=[],
+        submit_error=None,
         submit=lambda: pipeline.submit_zarr_deskew_ticket(ds, reg),
     )
     monkeypatch.setattr(pipeline, "submit_remote_deskew_job", _fake_submit(env))
@@ -104,8 +122,16 @@ def tiff_env(tmp_path, monkeypatch):
     old_output.write_bytes(b"old output")
     reg = _registry(tmp_path, psf)
     env = Env(
-        tmp=tmp_path, psf=psf, ds=ds, reg=reg, work=work, old_output=old_output,
-        old_output_parent=work / "Decon", submitted=[], during=[], submit_error=None,
+        tmp=tmp_path,
+        psf=psf,
+        ds=ds,
+        reg=reg,
+        work=work,
+        old_output=old_output,
+        old_output_parent=work / "Decon",
+        submitted=[],
+        during=[],
+        submit_error=None,
         submit=lambda: pipeline.submit_deskew_ticket(ds, work, reg),
     )
     monkeypatch.setattr(pipeline, "submit_remote_deskew_job", _fake_submit(env))
@@ -130,7 +156,9 @@ def _refused(*_a, **_k):
 # --- PL-01 -----------------------------------------------------------------
 
 
-def test_admission_refused_after_the_precheck_changes_nothing_on_disk(any_env, monkeypatch):
+def test_admission_refused_after_the_precheck_changes_nothing_on_disk(
+    any_env, monkeypatch
+):
     """The pre-check passes, the locked check does not (another worker took the
     last slot). The old result and its `done` row must survive untouched."""
     monkeypatch.setattr(lanes, "backfill_admission", _refused)
@@ -150,7 +178,9 @@ def test_a_failed_submit_puts_the_old_output_back_and_records_the_failure(any_en
     with pytest.raises(OSError, match="queue disk full"):
         any_env.submit()
 
-    assert any_env.during[0]["old_output_present"] is False  # it WAS set aside for the write
+    assert (
+        any_env.during[0]["old_output_present"] is False
+    )  # it WAS set aside for the write
     assert any_env.old_output.read_bytes() == b"old output"
     assert _superseded(any_env) == []
     row = any_env.reg.get_stage("k", "deskew")
@@ -198,7 +228,9 @@ def test_a_fresh_superseded_copy_of_another_process_is_not_swept(any_env):
     assert not any_env.old_output_parent.exists()  # this caller's own copy is gone
 
 
-def test_a_deskew_only_resubmit_clears_only_its_own_dsr_directory(zarr_env, monkeypatch):
+def test_a_deskew_only_resubmit_clears_only_its_own_dsr_directory(
+    zarr_env, monkeypatch
+):
     monkeypatch.delenv("OPYM_DECON_PSF")
     dsr = zarr_env.stage / "DSR_nodecon"
     dsr.mkdir()
@@ -206,7 +238,9 @@ def test_a_deskew_only_resubmit_clears_only_its_own_dsr_directory(zarr_env, monk
 
     assert zarr_env.submit() is not None
     assert not dsr.exists()
-    assert zarr_env.old_output.exists(), "deskew-only submit deleted an earlier Decon/ result"
+    assert zarr_env.old_output.exists(), (
+        "deskew-only submit deleted an earlier Decon/ result"
+    )
 
 
 def test_symlinked_output_is_never_followed_or_moved(zarr_env, tmp_path):
@@ -254,7 +288,9 @@ def test_a_running_ticket_finished_but_uncollected_is_left_alone(zarr_env):
 
 
 def test_a_lost_running_ticket_is_resubmitted(zarr_env):
-    zarr_env.reg.start_stage("k", "deskew", ticket_path=str(lanes.backfill_queue_dir() / "gone.json"))
+    zarr_env.reg.start_stage(
+        "k", "deskew", ticket_path=str(lanes.backfill_queue_dir() / "gone.json")
+    )
 
     ticket = zarr_env.submit()
 
@@ -269,7 +305,9 @@ def _unrecorded_ticket(data_dir, name="DESKEW_orphan.json", prefix="", params=No
     queue = lanes.backfill_queue_dir()
     queue.mkdir(parents=True, exist_ok=True)
     (queue / f"{prefix}{name}").write_text(
-        json.dumps({"dataDir": str(data_dir), "parameters": params or {"psf_path": None}})
+        json.dumps(
+            {"dataDir": str(data_dir), "parameters": params or {"psf_path": None}}
+        )
     )
     return queue / name
 
@@ -342,9 +380,13 @@ def test_tiff_deskew_only_resubmit_keeps_an_earlier_decon_result(tiff_env, monke
     assert tiff_env.old_output.exists(), "deskew-only resubmit deleted Decon/"
 
 
-def test_tiff_decon_without_a_row_refuses_over_an_existing_decon_dir(tiff_env, tmp_path):
+def test_tiff_decon_without_a_row_refuses_over_an_existing_decon_dir(
+    tiff_env, tmp_path
+):
     reg = StatusRegistry(tmp_path / "other.sqlite3")  # no deskew row at all
-    reg.register_dataset("k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m")
+    reg.register_dataset(
+        "k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m"
+    )
 
     assert pipeline.submit_deskew_ticket(tiff_env.ds, tiff_env.work, reg) is None
 
@@ -359,7 +401,9 @@ def test_tiff_decon_refusal_persists_on_the_next_pass(tiff_env, tmp_path):
     """The refusal's own `failed` row (it records no ticket) must not make the
     hand-run `Decon/` ours on the following pass."""
     reg = StatusRegistry(tmp_path / "other.sqlite3")
-    reg.register_dataset("k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m")
+    reg.register_dataset(
+        "k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m"
+    )
 
     for _ in range(2):
         assert pipeline.submit_deskew_ticket(tiff_env.ds, tiff_env.work, reg) is None
@@ -368,13 +412,18 @@ def test_tiff_decon_refusal_persists_on_the_next_pass(tiff_env, tmp_path):
     assert tiff_env.old_output.read_bytes() == b"old output"
     assert _superseded(tiff_env) == []
     row = reg.get_stage("k", "deskew")
-    assert row["consecutive_failures"] == 2 and "never submitted" in row["error_message"]
+    assert (
+        row["consecutive_failures"] == 2 and "never submitted" in row["error_message"]
+    )
     reg.close()
 
 
 def test_the_blocked_flag_is_cleared_once_the_z_step_resolves(zarr_env):
     zarr_env.reg.finish_stage(
-        "k", "deskew", status="failed", error=f"{pipeline.Z_STEP_GUARD_PREFIX}: no 'z' array"
+        "k",
+        "deskew",
+        status="failed",
+        error=f"{pipeline.Z_STEP_GUARD_PREFIX}: no 'z' array",
     )
     zarr_env.reg.set_signal_flag("k", "blocked")
 
@@ -411,7 +460,9 @@ def test_a_staging_exception_is_recorded_as_a_failed_deskew(zarr_env, monkeypatc
 
 def test_the_worker_entry_point_records_and_does_not_raise(zarr_env, monkeypatch):
     monkeypatch.setattr(
-        pipeline, "build_decon_staging_dir", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad"))
+        pipeline,
+        "build_decon_staging_dir",
+        lambda *a, **k: (_ for _ in ()).throw(ValueError("bad")),
     )
     zarr_env.ds.root = zarr_env.tmp
 
@@ -419,7 +470,9 @@ def test_the_worker_entry_point_records_and_does_not_raise(zarr_env, monkeypatch
     assert zarr_env.reg.get_stage("k", "deskew")["status"] == "failed"
 
 
-def test_a_missing_psf_is_a_config_error_and_is_not_recorded(zarr_env, monkeypatch, tmp_path):
+def test_a_missing_psf_is_a_config_error_and_is_not_recorded(
+    zarr_env, monkeypatch, tmp_path
+):
     monkeypatch.setenv("OPYM_DECON_PSF", str(tmp_path / "no_such_psf.tif"))
 
     with pytest.raises(FileNotFoundError):
@@ -428,7 +481,9 @@ def test_a_missing_psf_is_a_config_error_and_is_not_recorded(zarr_env, monkeypat
     assert zarr_env.reg.get_stage("k", "deskew")["status"] == "done"  # untouched
 
 
-def test_a_missing_psf_is_not_recorded_on_the_tiff_path_either(tiff_env, monkeypatch, tmp_path):
+def test_a_missing_psf_is_not_recorded_on_the_tiff_path_either(
+    tiff_env, monkeypatch, tmp_path
+):
     monkeypatch.setenv("OPYM_DECON_PSF", str(tmp_path / "no_such_psf.tif"))
 
     with pytest.raises(FileNotFoundError):
@@ -440,13 +495,19 @@ def test_a_missing_psf_is_not_recorded_on_the_tiff_path_either(tiff_env, monkeyp
 # --- queue_dir (item 1 leftover) --------------------------------------------
 
 
-def test_the_ticket_is_written_to_the_lane_admission_counts(any_env, monkeypatch, tmp_path):
+def test_the_ticket_is_written_to_the_lane_admission_counts(
+    any_env, monkeypatch, tmp_path
+):
     other = tmp_path / "elsewhere" / "petakit_jobs"
     monkeypatch.setenv("PETAKIT_JOBS_DIR", str(other))
 
     any_env.submit()
 
-    assert any_env.submitted[0]["queue_dir"] == lanes.backfill_queue_dir() == other / "queue"
+    assert (
+        any_env.submitted[0]["queue_dir"]
+        == lanes.backfill_queue_dir()
+        == other / "queue"
+    )
 
 
 # --- backfill.tickets --------------------------------------------------------
@@ -475,7 +536,9 @@ def test_find_inflight_ticket_ignores_unreadable_partial_and_tmp_files(tmp_path)
     (queue / "nokey.json").write_text("{}")
     (queue / ".DESKEW_x.json.tmp").write_text(json.dumps({"dataDir": str(data)}))
     assert find_inflight_ticket(queue, data) is None
-    (queue / ".active_DESKEW_y.json").write_text(json.dumps({"dataDir": str(data / ".." / "data")}))
+    (queue / ".active_DESKEW_y.json").write_text(
+        json.dumps({"dataDir": str(data / ".." / "data")})
+    )
     assert find_inflight_ticket(queue, data) == queue / "DESKEW_y.json"
 
 

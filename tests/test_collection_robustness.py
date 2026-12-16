@@ -88,9 +88,13 @@ def test_run_backfill_with_a_missing_psf_skips_the_pass(env, tmp_path):
     cli.run_backfill([root], registry_path=tmp_path / "pass.sqlite3")  # does not raise
 
 
-def test_superseded_output_path_is_the_dir_of_the_settings_it_was_made_with(env, monkeypatch):
+def test_superseded_output_path_is_the_dir_of_the_settings_it_was_made_with(
+    env, monkeypatch
+):
     ds, ticket = _dataset(env)
-    _finish(env, ticket, {"psf_path": None, "run_decon": False})  # made deskew-only; now decon is on
+    _finish(
+        env, ticket, {"psf_path": None, "run_decon": False}
+    )  # made deskew-only; now decon is on
 
     def dsr_dir(ds, psf=cli._CURRENT_PSF):
         decon = Path(env.psf) if psf is cli._CURRENT_PSF else psf
@@ -100,7 +104,9 @@ def test_superseded_output_path_is_the_dir_of_the_settings_it_was_made_with(env,
     _collect(env, ds)
 
     row = _stage(env, ds.dataset_key)
-    assert row["status"] == "done" and row["output_path"] == str(env.tmp / "DSR_nodecon")
+    assert row["status"] == "done" and row["output_path"] == str(
+        env.tmp / "DSR_nodecon"
+    )
 
 
 # --- PL-12 ----------------------------------------------------------------
@@ -111,7 +117,8 @@ def _zarr_dataset(env, tmp_frames=(0, 1, 2), channels=2, match=True):
     timepoints of DSR output on disk for each channel."""
     ds, _ticket = _dataset(env)
     ds = SimpleNamespace(
-        dataset_key=ds.dataset_key, kind=KIND_ZARR_PRECROPPED,
+        dataset_key=ds.dataset_key,
+        kind=KIND_ZARR_PRECROPPED,
         channel_zarr_paths=tuple(f"s{c}.zarr" for c in range(channels)),
     )
     dsr = env.tmp / "DSR_decon"
@@ -120,14 +127,18 @@ def _zarr_dataset(env, tmp_frames=(0, 1, 2), channels=2, match=True):
         for t in tmp_frames:
             (dsr / f"cell_C{c}_T{t:03d}.tif").write_bytes(b"x")
     env.registry.set_decon_psf(ds.dataset_key, env.psf)
-    env.registry.set_decon_params(ds.dataset_key, decon_params_fingerprint() if match else "a0.02_o?_h?_d?")
+    env.registry.set_decon_params(
+        ds.dataset_key, decon_params_fingerprint() if match else "a0.02_o?_h?_d?"
+    )
     return ds, dsr
 
 
 @pytest.fixture
 def zarr_env(env, monkeypatch):
     monkeypatch.setattr(cli, "dataset_timepoints", lambda ds: 3)
-    monkeypatch.setattr(cli, "_dsr_dir_for", lambda ds, psf=cli._CURRENT_PSF: env.tmp / "DSR_decon")
+    monkeypatch.setattr(
+        cli, "_dsr_dir_for", lambda ds, psf=cli._CURRENT_PSF: env.tmp / "DSR_decon"
+    )
     return env
 
 
@@ -158,7 +169,9 @@ def test_a_lost_ticket_with_complete_output_of_other_settings_is_requeued(zarr_e
     _collect(zarr_env, ds)
 
     assert _stage(zarr_env, ds.dataset_key)["status"] == "done"
-    assert zarr_env.registry.get_stage(ds.dataset_key, "mip_encode")["status"] == "pending"
+    assert (
+        zarr_env.registry.get_stage(ds.dataset_key, "mip_encode")["status"] == "pending"
+    )
     assert zarr_env.encoded == []
 
 
@@ -168,8 +181,11 @@ def test_a_lost_ticket_with_complete_output_of_other_settings_is_requeued(zarr_e
 def _tiff_ds(env):
     ds, _ticket = _dataset(env)
     return SimpleNamespace(
-        dataset_key=ds.dataset_key, kind="tiff", master_file=Path("m.ome.tif"),
-        leaf_dir=env.tmp / "leaf", channel_zarr_paths=(),
+        dataset_key=ds.dataset_key,
+        kind="tiff",
+        master_file=Path("m.ome.tif"),
+        leaf_dir=env.tmp / "leaf",
+        channel_zarr_paths=(),
     )
 
 
@@ -191,7 +207,9 @@ def test_a_reap_error_leaves_the_stage_done_and_the_export_runs(encodable, monke
         raise OSError("GPFS stale handle")
 
     monkeypatch.setattr(cli, "_reap_decon_intermediates", reap)
-    monkeypatch.setattr(cli, "_export_for_viewers", lambda ds, d, registry=None: exported.append(d))
+    monkeypatch.setattr(
+        cli, "_export_for_viewers", lambda ds, d, registry=None: exported.append(d)
+    )
 
     cli._run_mip_encode_locked(ds, env.registry, 12.0, None)
 
@@ -234,7 +252,9 @@ def _mip_note(env, ds):
 
 def test_a_failed_export_is_recorded_in_the_row(env, monkeypatch):
     ds, dsr = _ds_with_dsr(env)
-    env.registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path="/movies")
+    env.registry.finish_stage(
+        ds.dataset_key, "mip_encode", status="done", output_path="/movies"
+    )
 
     def boom(*a, **k):
         raise RuntimeError("zarr write failed")
@@ -248,9 +268,13 @@ def test_a_failed_export_is_recorded_in_the_row(env, monkeypatch):
     assert not list(dsr.iterdir())  # no marker file
 
 
-def test_a_successful_export_marks_pending_while_it_runs_then_clears_the_row(env, monkeypatch):
+def test_a_successful_export_marks_pending_while_it_runs_then_clears_the_row(
+    env, monkeypatch
+):
     ds, dsr = _ds_with_dsr(env)
-    env.registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path="/movies")
+    env.registry.finish_stage(
+        ds.dataset_key, "mip_encode", status="done", output_path="/movies"
+    )
     seen = []
 
     def export(*a, **k):
@@ -268,7 +292,9 @@ def test_a_successful_export_marks_pending_while_it_runs_then_clears_the_row(env
 
 def test_a_failed_export_is_not_rerun_every_pass(env, monkeypatch):
     ds, dsr = _ds_with_dsr(env)
-    env.registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path="/movies")
+    env.registry.finish_stage(
+        ds.dataset_key, "mip_encode", status="done", output_path="/movies"
+    )
     runs = []
 
     def boom(*a, **k):
@@ -284,16 +310,23 @@ def test_a_failed_export_is_not_rerun_every_pass(env, monkeypatch):
     assert _mip_note(env, ds) == "viewer export failed: bad channel counts"
 
 
-def test_an_export_interrupted_by_a_restart_is_rerun_and_clears_the_row(env, monkeypatch):
+def test_an_export_interrupted_by_a_restart_is_rerun_and_clears_the_row(
+    env, monkeypatch
+):
     ds, dsr = _ds_with_dsr(env)
     # What a restart mid-export leaves: done, with the pending note.
     env.registry.finish_stage(
-        ds.dataset_key, "mip_encode", status="done", output_path="/movies",
+        ds.dataset_key,
+        "mip_encode",
+        status="done",
+        output_path="/movies",
         error=cli.VIEWER_EXPORT_PENDING,
     )
     calls = []
     monkeypatch.setattr(
-        cli, "export_for_viewers", lambda *a, **k: calls.append(1) or {"frames": 1, "stamped": 1}
+        cli,
+        "export_for_viewers",
+        lambda *a, **k: calls.append(1) or {"frames": 1, "stamped": 1},
     )
 
     cli._retry_pending_viewer_export(ds, env.registry)
@@ -303,28 +336,51 @@ def test_an_export_interrupted_by_a_restart_is_rerun_and_clears_the_row(env, mon
     assert _mip_note(env, ds) is None
 
 
-def test_a_row_without_a_note_is_not_exported_and_touches_no_filesystem(env, monkeypatch):
+def test_a_row_without_a_note_is_not_exported_and_touches_no_filesystem(
+    env, monkeypatch
+):
     ds, _dsr = _ds_with_dsr(env)
-    env.registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path="/movies")
-    monkeypatch.setattr(cli, "_dsr_dir_for", lambda *a, **k: pytest.fail("looked at the filesystem"))
-    monkeypatch.setattr(cli, "export_for_viewers", lambda *a, **k: pytest.fail("exported"))
+    env.registry.finish_stage(
+        ds.dataset_key, "mip_encode", status="done", output_path="/movies"
+    )
+    monkeypatch.setattr(
+        cli, "_dsr_dir_for", lambda *a, **k: pytest.fail("looked at the filesystem")
+    )
+    monkeypatch.setattr(
+        cli, "export_for_viewers", lambda *a, **k: pytest.fail("exported")
+    )
 
     cli._retry_pending_viewer_export(ds, env.registry)
 
 
-def test_a_pass_reruns_the_export_of_an_encoded_dataset_left_pending(env, monkeypatch, tmp_path):
+def test_a_pass_reruns_the_export_of_an_encoded_dataset_left_pending(
+    env, monkeypatch, tmp_path
+):
     """The hook in run_backfill's Phase A loop, with a synchronous pool."""
     ds = SimpleNamespace(
-        dataset_key="Cell_1", kind=KIND_ZARR_PRECROPPED, root=tmp_path, leaf_dir=tmp_path / "leaf",
-        master_file=tmp_path / "m.zarr", channel_zarr_paths=(),
+        dataset_key="Cell_1",
+        kind=KIND_ZARR_PRECROPPED,
+        root=tmp_path,
+        leaf_dir=tmp_path / "leaf",
+        master_file=tmp_path / "m.zarr",
+        channel_zarr_paths=(),
     )
     dsr = env.tmp / "DSR_decon"
     dsr.mkdir()
     reg = env.registry
-    reg.register_dataset("Cell_1", root=str(tmp_path), leaf_dir=str(ds.leaf_dir), master_file=str(ds.master_file))
+    reg.register_dataset(
+        "Cell_1",
+        root=str(tmp_path),
+        leaf_dir=str(ds.leaf_dir),
+        master_file=str(ds.master_file),
+    )
     reg.finish_stage("Cell_1", "deskew", status="done")
     reg.finish_stage(
-        "Cell_1", "mip_encode", status="done", output_path="/movies", error=cli.VIEWER_EXPORT_PENDING
+        "Cell_1",
+        "mip_encode",
+        status="done",
+        output_path="/movies",
+        error=cli.VIEWER_EXPORT_PENDING,
     )
 
     class SyncPool:
@@ -339,12 +395,18 @@ def test_a_pass_reruns_the_export_of_an_encoded_dataset_left_pending(env, monkey
     calls = []
     monkeypatch.setattr(cli, "discover_leaf_datasets", lambda roots: [ds])
     monkeypatch.setattr(cli, "_new_pool", lambda n: SyncPool())
-    monkeypatch.setattr(cli, "_crop_worker", lambda ds, path, legacy: (ds.dataset_key, None))
     monkeypatch.setattr(
-        cli, "export_for_viewers", lambda *a, **k: calls.append(1) or {"frames": 1, "stamped": 1}
+        cli, "_crop_worker", lambda ds, path, legacy: (ds.dataset_key, None)
+    )
+    monkeypatch.setattr(
+        cli,
+        "export_for_viewers",
+        lambda *a, **k: calls.append(1) or {"frames": 1, "stamped": 1},
     )
 
-    cli.run_backfill([tmp_path], registry_path=tmp_path / "registry.sqlite3", wait_for_pending=False)
+    cli.run_backfill(
+        [tmp_path], registry_path=tmp_path / "registry.sqlite3", wait_for_pending=False
+    )
 
     assert calls == [1]
 
@@ -365,7 +427,9 @@ def test_mip_encode_with_a_missing_psf_records_nothing(encodable, monkeypatch):
 def test_collection_failure_after_the_ticket_finished_says_so(env, monkeypatch):
     ds, ticket = _dataset(env)
     _finish(env, ticket, CURRENT_PARAMS)
-    monkeypatch.setattr(cli, "_dsr_dir_for", lambda ds, psf=cli._CURRENT_PSF: env.tmp / "DSR_decon")
+    monkeypatch.setattr(
+        cli, "_dsr_dir_for", lambda ds, psf=cli._CURRENT_PSF: env.tmp / "DSR_decon"
+    )
 
     def boom(*a, **k):
         raise RuntimeError("registry busy")
@@ -378,7 +442,9 @@ def test_collection_failure_after_the_ticket_finished_says_so(env, monkeypatch):
     assert row["error_message"] == "ticket finished, collection failed: registry busy"
 
 
-def test_collection_failure_before_the_ticket_is_recorded_keeps_the_old_wording(env, monkeypatch):
+def test_collection_failure_before_the_ticket_is_recorded_keeps_the_old_wording(
+    env, monkeypatch
+):
     ds, ticket = _dataset(env)
     _finish(env, ticket, CURRENT_PARAMS)
 
@@ -395,10 +461,14 @@ def test_collection_failure_before_the_ticket_is_recorded_keeps_the_old_wording(
 # --- CL-15 ----------------------------------------------------------------
 
 
-def test_watch_with_a_missing_psf_skips_passes_and_starts_the_live_index_later(env, monkeypatch):
+def test_watch_with_a_missing_psf_skips_passes_and_starts_the_live_index_later(
+    env, monkeypatch
+):
     started, passes, sleeps = [], [], []
     Path(env.psf).unlink()
-    monkeypatch.setattr(live_index, "start_live_index_thread", lambda *a, **k: started.append(k))
+    monkeypatch.setattr(
+        live_index, "start_live_index_thread", lambda *a, **k: started.append(k)
+    )
     monkeypatch.setattr(cli, "run_backfill", lambda *a, **k: passes.append(1))
     monkeypatch.setattr(cli.lanes, "live_lease_active", lambda: False)
 
@@ -413,11 +483,13 @@ def test_watch_with_a_missing_psf_skips_passes_and_starts_the_live_index_later(e
     with pytest.raises(KeyboardInterrupt):
         cli.watch_backfill([Path("/nowhere")], registry_path=env.tmp / "reg.sqlite3")
 
-    assert len(started) == 1      # once, after the PSF resolved
-    assert len(passes) == 1       # the first pass was skipped, the second ran
+    assert len(started) == 1  # once, after the PSF resolved
+    assert len(passes) == 1  # the first pass was skipped, the second ran
 
 
-def test_the_one_shot_cli_exits_non_zero_when_the_env_psf_is_missing(env, monkeypatch, capsys):
+def test_the_one_shot_cli_exits_non_zero_when_the_env_psf_is_missing(
+    env, monkeypatch, capsys
+):
     import run_backfill_cli
 
     Path(env.psf).unlink()
@@ -435,7 +507,9 @@ def test_the_one_shot_cli_exits_non_zero_when_the_env_psf_is_missing(env, monkey
 # --- CL-05 ----------------------------------------------------------------
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the fake tick ends the thread
+@pytest.mark.filterwarnings(
+    "ignore::pytest.PytestUnhandledThreadExceptionWarning"
+)  # the fake tick ends the thread
 def test_live_index_thread_survives_a_registry_error_at_start(monkeypatch, tmp_path):
     opened, ticks = [], threading.Event()
 
@@ -456,14 +530,18 @@ def test_live_index_thread_survives_a_registry_error_at_start(monkeypatch, tmp_p
     monkeypatch.setattr(live_index, "StatusRegistry", registry)
     monkeypatch.setattr(live_index, "LiveIndex", FakeIndex)
     monkeypatch.setattr(live_index, "LIVE_TICK_S", 0.01)
-    thread = live_index.start_live_index_thread(tmp_path / "r.sqlite3", [], decon_psf=None, mip_fps=12.0)
+    thread = live_index.start_live_index_thread(
+        tmp_path / "r.sqlite3", [], decon_psf=None, mip_fps=12.0
+    )
 
     assert ticks.wait(5), "the thread gave up after the first registry error"
     thread.join(5)
     assert len(opened) == 2
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the fake tick ends the thread
+@pytest.mark.filterwarnings(
+    "ignore::pytest.PytestUnhandledThreadExceptionWarning"
+)  # the fake tick ends the thread
 def test_live_index_thread_says_so_when_it_stops(monkeypatch, tmp_path, capsys):
     class FakeIndex:
         def __init__(self, *a, **kw):
@@ -474,7 +552,9 @@ def test_live_index_thread_says_so_when_it_stops(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(live_index, "StatusRegistry", lambda path: object())
     monkeypatch.setattr(live_index, "LiveIndex", FakeIndex)
-    live_index.start_live_index_thread(tmp_path / "r.sqlite3", [], decon_psf=None, mip_fps=12.0).join(5)
+    live_index.start_live_index_thread(
+        tmp_path / "r.sqlite3", [], decon_psf=None, mip_fps=12.0
+    ).join(5)
 
     assert "ERROR: the live index thread has stopped" in capsys.readouterr().out
 
@@ -497,7 +577,9 @@ def test_a_blocked_dataset_is_offered_after_three_failures(tmp_path):
     reg = _gave_up_registry(tmp_path, {"blocked": guard, "broken": "x"})
     try:
         reg.set_signal_flag("blocked", "blocked")
-        datasets = [SimpleNamespace(dataset_key=k) for k in ("blocked", "broken", "fine")]
+        datasets = [
+            SimpleNamespace(dataset_key=k) for k in ("blocked", "broken", "fine")
+        ]
 
         kept = [ds.dataset_key for ds in cli._without_gave_up(datasets, reg)]
     finally:
@@ -523,9 +605,19 @@ def test_a_once_blocked_dataset_failing_for_another_reason_is_given_up(tmp_path)
 
 @pytest.mark.parametrize(
     "value,expected",
-    [("1", True), ("true", True), ("YES", True), ("on", True), (" On ", True),
-     ("0", False), ("false", False), ("No", False), ("off", False), ("", False),
-     ("maybe", False)],
+    [
+        ("1", True),
+        ("true", True),
+        ("YES", True),
+        ("on", True),
+        (" On ", True),
+        ("0", False),
+        ("false", False),
+        ("No", False),
+        ("off", False),
+        ("", False),
+        ("maybe", False),
+    ],
 )
 def test_env_flags_are_parsed_as_booleans(monkeypatch, value, expected):
     monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", value)
@@ -549,7 +641,9 @@ def test_keep_intermediates_zero_no_longer_keeps_them(monkeypatch):
 
     monkeypatch.setattr(cli, "resolve_decon_psf", psf)
     monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", "1")
-    cli._reap_decon_intermediates(SimpleNamespace(dataset_key="k"))  # kept: returns early
+    cli._reap_decon_intermediates(
+        SimpleNamespace(dataset_key="k")
+    )  # kept: returns early
     monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", "0")
     with pytest.raises(LookupError):
         cli._reap_decon_intermediates(SimpleNamespace(dataset_key="k"))
@@ -560,7 +654,11 @@ def test_skip_viewer_export_false_still_exports(env, monkeypatch):
     dsr = env.tmp / "DSR_decon"
     dsr.mkdir()
     calls = []
-    monkeypatch.setattr(cli, "export_for_viewers", lambda *a, **k: calls.append(1) or {"frames": 0, "stamped": 0})
+    monkeypatch.setattr(
+        cli,
+        "export_for_viewers",
+        lambda *a, **k: calls.append(1) or {"frames": 0, "stamped": 0},
+    )
     monkeypatch.setenv("OPYM_SKIP_VIEWER_EXPORT", "0")
     cli._export_for_viewers(ds, dsr, env.registry)
     monkeypatch.setenv("OPYM_SKIP_VIEWER_EXPORT", "1")
