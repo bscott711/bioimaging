@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0 # the diff needs the base commit
       - uses: astral-sh/setup-uv@v7
-      - name: Ruff on the changed Python files
+      - name: Ruff, no new findings
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -37,11 +37,5 @@ jobs:
           # no parent commit (first push): compare with the empty tree
           git rev-parse -q --verify "$BASE^{commit}" >/dev/null ||
             BASE=$(git hash-object -t tree /dev/null)
-          git diff -z --name-only --diff-filter=d "$BASE" HEAD -- '*.py' '*.pyi' \
-            > "$RUNNER_TEMP/changed"
-          if [ ! -s "$RUNNER_TEMP/changed" ]; then
-            echo "no changed Python files"
-            exit 0
-          fi
-          xargs -0 uvx "$RUFF" check --force-exclude < "$RUNNER_TEMP/changed"
-          xargs -0 uvx "$RUFF" format --check --force-exclude < "$RUNNER_TEMP/changed"
+          # .github/scripts/lint_changed.py is a copy of claude-brain templates/ci/lint_changed.py
+          python3 .github/scripts/lint_changed.py --base "$BASE" --ruff "uvx $RUFF"
