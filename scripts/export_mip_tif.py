@@ -4,7 +4,6 @@ from collections import defaultdict
 from pathlib import Path
 
 import dask.array as da
-import numpy as np
 import tifffile
 import zarr
 

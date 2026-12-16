@@ -16,7 +16,12 @@ W = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill")
 WORK = W / "storage_triage"
 S = Path(sys.argv[1])
 REPORT = Path(sys.argv[2])
-ro = lambda p: sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+
+
+def ro(p):
+    return sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+
+
 reg, tri, st = (
     ro(W / "registry.sqlite3"),
     ro(W / "triage.sqlite3"),
@@ -81,11 +86,11 @@ for k, ts in reg.execute(
     rep[k] = ts
 stale = collections.Counter()
 fresh = collections.Counter()
-for k, l, u in lab:
-    (stale if rep.get(k) and u < rep[k] else fresh)[l] += 1
+for k, label, u in lab:
+    (stale if rep.get(k) and u < rep[k] else fresh)[label] += 1
 D["labels"] = dict(
     total=len(lab),
-    by_label=dict(collections.Counter(l for _, l, _ in lab)),
+    by_label=dict(collections.Counter(label for _, label, _ in lab)),
     stale=dict(stale),
     fresh=dict(fresh),
     stale_total=sum(stale.values()),
@@ -100,8 +105,8 @@ try:
     D["auto_backlog"] = dict(
         scored=a.execute("select count(*) from auto_triage").fetchone()[0],
         by=[
-            [l, r, n]
-            for l, r, n in a.execute(
+            [label, r, n]
+            for label, r, n in a.execute(
                 "select suggested_label,reason,count(*) from auto_triage group by 1,2"
             )
         ],
@@ -112,7 +117,7 @@ except sqlite3.Error:
 # the 2 labelled-delete training cells
 seg = ro("/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_seg/seg.sqlite3")
 tstar = [k for (k,) in seg.execute("select dataset_key from tstar")]
-labd = {k: l for k, l, _ in lab}
+labd = {k: label for k, label, _ in lab}
 D["seglab"] = dict(
     tstar=len(tstar),
     tstar_labelled_delete=[k for k in tstar if labd.get(k) == "delete"],
@@ -199,11 +204,18 @@ except OSError:
 
 # ---- hash progress --------------------------------------------------------------------------
 h = st.execute("select count(*), coalesce(sum(size),0) from hashes").fetchone()
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2])
-)  # repo root, for backfill.storage_triage
-from backfill.storage_triage import dupes
 
+
+def _load_dupes():
+    sys.path.insert(
+        0, str(Path(__file__).resolve().parents[2])
+    )  # repo root, for backfill.storage_triage
+    from backfill.storage_triage import dupes
+
+    return dupes
+
+
+dupes = _load_dupes()
 _raw = dupes.load_raw(st)
 _pairs = dupes.candidate_pairs(_raw)
 _todo = dupes.files_to_hash(_raw, _pairs)
@@ -313,6 +325,6 @@ D["review"] = [
     )
     for r in review
 ]
-D["notes"] = [l.strip() for l in open(REPORT / "notes.txt") if l.strip()]
+D["notes"] = [ln.strip() for ln in open(REPORT / "notes.txt") if ln.strip()]
 json.dump(D, open(S / "data.json", "w"), indent=1, default=str)
 print("ok", len(D["suggestions"]), "suggestion rows,", len(D["review"]), "review rows")

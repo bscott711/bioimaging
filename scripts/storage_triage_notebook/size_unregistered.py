@@ -21,7 +21,7 @@ jobs = []
 for r in roots:
     for e in sorted(os.scandir(r), key=lambda e: e.name):
         p = e.path
-        covered = any(l == p or l.startswith(p + "/") for l in leaves) or any(
+        covered = any(leaf == p or leaf.startswith(p + "/") for leaf in leaves) or any(
             m == p or m.startswith(p + "/") for m in masters
         )
         if not covered:

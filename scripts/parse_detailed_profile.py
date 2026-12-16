@@ -61,7 +61,6 @@ def parse_html_report(job_dir):
 
             time_col = cols[0]
             calls_col = cols[1]
-            line_col = cols[2]
             code_col = cols[3]
 
             t_str = re.sub(r"<[^>]+>", "", time_col).strip()
@@ -132,17 +131,17 @@ def main():
             md.append("### Most Expensive Lines:")
             md.append("| Line | Code | Calls | Time (s) | % Time |")
             md.append("|---|---|---|---|---|")
-            for l in func["lines"]:
+            for hot in func["lines"]:
                 pct = (
-                    (l["time"] / func["total_time"]) * 100
+                    (hot["time"] / func["total_time"]) * 100
                     if func["total_time"] > 0
                     else 0
                 )
                 code_snippet = (
-                    l["code"][:40] + "..." if len(l["code"]) > 40 else l["code"]
+                    hot["code"][:40] + "..." if len(hot["code"]) > 40 else hot["code"]
                 )
                 md.append(
-                    f"| {l['line']} | `{code_snippet}` | {l['calls']} | {l['time']:.3f} | {pct:.1f}% |"
+                    f"| {hot['line']} | `{code_snippet}` | {hot['calls']} | {hot['time']:.3f} | {pct:.1f}% |"
                 )
         else:
             md.append(

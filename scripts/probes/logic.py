@@ -1,5 +1,4 @@
 import re
-from pathlib import Path
 
 FLUOROPHORES = {
     r"mng|ng|gfp|calcein": "GFP/mNG (488)",

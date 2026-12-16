@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 
 try:
-    import matlab.engine  # noqa: F401  (must precede numpy/zarr, see conftest note)
+    import matlab.engine  # (must precede numpy/zarr, see conftest note)
 except ImportError as e:
     raise SystemExit(
         "matlab.engine not importable -- run this from bioimaging's venv "
