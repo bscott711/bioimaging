@@ -51,8 +51,8 @@ def render_ortho(vol, zoom, vmin, vmax, out_png: Path, title: str):
     half = ZOOM_SIZE
     xz = vol.max(axis=1)
     yz = vol.max(axis=2)
-    puncta_zoom = vol[z, py0:py0 + half, px0:px0 + half]
-    empty_zoom = vol[z, ey0:ey0 + half, ex0:ex0 + half]
+    puncta_zoom = vol[z, py0 : py0 + half, px0 : px0 + half]
+    empty_zoom = vol[z, ey0 : ey0 + half, ex0 : ex0 + half]
 
     fig, axes = plt.subplots(1, 4, figsize=(16, 4.2))
     axes[0].imshow(xz, cmap="gray", vmin=vmin, vmax=vmax, aspect="auto")
@@ -98,7 +98,10 @@ def pick_zoom_naive(nodecon_c1: np.ndarray) -> dict:
 
 
 def find_psfgen_figure(sweep_root: Path, stage_dir: Path, variant_name: str):
-    for decon_dir in (stage_dir / f"Decon_{variant_name}", sweep_root / f"Decon_{variant_name}"):
+    for decon_dir in (
+        stage_dir / f"Decon_{variant_name}",
+        sweep_root / f"Decon_{variant_name}",
+    ):
         hits = list(decon_dir.glob("psfgen/*_figure.png"))
         if hits:
             return hits[0]
@@ -136,7 +139,9 @@ def main():
         vmax = float(np.percentile(nonzero, 99.95)) if nonzero.size else 1.0
         display_range[ch] = (vmin, vmax)
         zoom_by_channel[ch] = pick_zoom_naive(vols[("nodecon", ch)])
-        print(f"[display] {ch}: vmin={vmin:.1f} vmax={vmax:.1f} zoom={zoom_by_channel[ch]}")
+        print(
+            f"[display] {ch}: vmin={vmin:.1f} vmax={vmax:.1f} zoom={zoom_by_channel[ch]}"
+        )
 
     psfgen_dir = render_dir / "psfgen"
     psfgen_dir.mkdir(exist_ok=True)
@@ -149,8 +154,12 @@ def main():
             shutil.copy(fig, dst)
             psfgen_by_variant[name] = f"psfgen/{dst.name}"
 
-    manifest = {"channels": {}, "variants": [v["name"] for v in variants], "display_range": display_range,
-                "metrics_pending": True}
+    manifest = {
+        "channels": {},
+        "variants": [v["name"] for v in variants],
+        "display_range": display_range,
+        "metrics_pending": True,
+    }
     for ch in CHANNELS:
         vmin, vmax = display_range[ch]
         zoom = zoom_by_channel[ch]

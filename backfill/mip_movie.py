@@ -35,6 +35,7 @@ _MIP_RE = re.compile(r"_C(\d+)_T(\d+)_MIP_z\.tif$")
 # choice -- not just a fix for this one machine.
 _VP9_PARAMS = ["-deadline", "realtime", "-cpu-used", "8", "-crf", "32", "-b:v", "0"]
 
+
 def _channel_color(i: int) -> np.ndarray:
     """Pseudo-color (RGB, 0-1 floats) of the i-th channel of an additive composite: opym's palette
     (`opym.display.CHANNEL_COLORS`, green then magenta, never red-green), cycling past the fourth."""
@@ -107,10 +108,16 @@ def normalize_for_video(
     return np.clip(scaled * 255.0, 0, 255).astype(np.uint8)
 
 
-def encode_channel_movie(stack_u8: np.ndarray, out_path: Path, fps: float = 12.0) -> Path:
+def encode_channel_movie(
+    stack_u8: np.ndarray, out_path: Path, fps: float = 12.0
+) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     iio.imwrite(
-        out_path, stack_u8, fps=fps, codec="libvpx-vp9", pixelformat="yuv420p",
+        out_path,
+        stack_u8,
+        fps=fps,
+        codec="libvpx-vp9",
+        pixelformat="yuv420p",
         output_params=_VP9_PARAMS,
     )
     return out_path
@@ -136,7 +143,11 @@ def encode_composite_movie(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     iio.imwrite(
-        out_path, composite_u8, fps=fps, codec="libvpx-vp9", pixelformat="yuv420p",
+        out_path,
+        composite_u8,
+        fps=fps,
+        codec="libvpx-vp9",
+        pixelformat="yuv420p",
         output_params=_VP9_PARAMS,
     )
     return out_path
@@ -226,12 +237,19 @@ def write_composite(
     # Recompute frame 0 of the composite blend for its poster (cheap --
     # one frame -- rather than threading it back out of
     # encode_composite_movie's internals).
-    first_frame = np.zeros((*normalized_stacks[next(iter(normalized_stacks))].shape[1:], 3), dtype=np.float32)
+    first_frame = np.zeros(
+        (*normalized_stacks[next(iter(normalized_stacks))].shape[1:], 3),
+        dtype=np.float32,
+    )
     for i, c in enumerate(sorted(normalized_stacks)):
         color = _channel_color(i)
-        first_frame += (normalized_stacks[c][0].astype(np.float32) / 255.0)[..., None] * color
+        first_frame += (normalized_stacks[c][0].astype(np.float32) / 255.0)[
+            ..., None
+        ] * color
     first_frame_u8 = (np.clip(first_frame, 0, 1.0) * 255.0).astype(np.uint8)
-    written.append(encode_poster_image(first_frame_u8, composite_path.with_suffix(".jpg")))
+    written.append(
+        encode_poster_image(first_frame_u8, composite_path.with_suffix(".jpg"))
+    )
     return written
 
 

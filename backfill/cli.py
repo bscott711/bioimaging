@@ -48,6 +48,7 @@ from backfill.pipeline import (
     decon_provenance_matches,
     detect_rois,
     dsr_output_dir,
+    honour_once_product,
     log_grandfathered_decon_datasets,
     process_crop_and_submit,
     process_zarr_precropped_dataset,
@@ -111,16 +112,24 @@ def _ticket_lost(ticket_path: Path) -> bool:
 
 
 def _finished_ticket_fingerprint(ticket_path: Path) -> tuple[str | None, str | None]:
-    """(psf_path, decon fingerprint) a finished ticket actually ran with,
+    """(PSF, decon fingerprint) a finished ticket actually ran with,
     read from its JSON in `completed/`. ("?", "?") if it can't be read, which
     never matches the current settings, so the dataset is re-submitted
-    rather than accepted on trust."""
+    rather than accepted on trust.
+
+    The PSF is `psf_ref` (the `OPYM_DECON_PSF` file) when the ticket has one:
+    a per-channel PSF-map ticket's `psf_path` is channel 0's mapped PSF, which
+    never equals the default PSF, so comparing it would declare every finished
+    map ticket superseded, every pass. The mapped files are covered by the
+    `_s<sig>` suffix of the fingerprint."""
     finished = ticket_path.parent.parent / "completed" / ticket_path.name
     try:
         params = json.loads(finished.read_text())["parameters"]
     except (OSError, ValueError, KeyError, TypeError):
         return "?", "?"
-    return params.get("psf_path") or None, ticket_decon_fingerprint(params)
+    return params.get("psf_ref") or params.get(
+        "psf_path"
+    ) or None, ticket_decon_fingerprint(params)
 
 
 def _triage_worker(ds: LeafDataset, registry_path: Path) -> tuple[str, str]:
@@ -162,7 +171,9 @@ def _crop_worker(
         if ds.kind == KIND_ZARR_PRECROPPED:
             ticket_path = process_zarr_precropped_dataset(ds, registry)
         else:
-            ticket_path = process_crop_and_submit(ds, registry, has_legacy_decon=legacy_decon)
+            ticket_path = process_crop_and_submit(
+                ds, registry, has_legacy_decon=legacy_decon
+            )
         return ds.dataset_key, (str(ticket_path) if ticket_path else None)
     finally:
         registry.close()
@@ -298,23 +309,33 @@ def _export_for_viewers(ds: LeafDataset, dsr_dir: Path) -> None:
     if os.environ.get("OPYM_SKIP_VIEWER_EXPORT"):
         return
     try:
-        labels = [channel_label(p.name) for p in ds.channel_zarr_paths] if ds.channel_zarr_paths else None
+        labels = (
+            [channel_label(p.name) for p in ds.channel_zarr_paths]
+            if ds.channel_zarr_paths
+            else None
+        )
         # A single-timepoint zarr dataset's DSR frames are named after their
         # stores (`<store>.ome.tif`), not `_C<c>_T<t>.tif`.
         single_names = (
             [p.name.removesuffix(".zarr") for p in ds.channel_zarr_paths]
-            if ds.channel_zarr_paths else None
+            if ds.channel_zarr_paths
+            else None
         )
         output_format = _resolve_output_format(ds)
         summary = export_for_viewers(
-            dsr_dir, resolve_output_base(ds.leaf_dir) / "viewer",
-            name=ds.leaf_dir.name, channel_labels=labels,
-            single_names=single_names, output_format=output_format,
+            dsr_dir,
+            resolve_output_base(ds.leaf_dir) / "viewer",
+            name=ds.leaf_dir.name,
+            channel_labels=labels,
+            single_names=single_names,
+            output_format=output_format,
         )
-        log(f"{ds.dataset_key}: viewer export ({output_format}) -- "
-              f"{summary['frames']} frame(s), {summary['stamped']} stamped, "
-              f"{summary.get('ome_zarr', 'no OME-Zarr')}, "
-              f"{summary.get('removed_tiffs', 0)} TIFF frame(s) replaced by the OME-Zarr")
+        log(
+            f"{ds.dataset_key}: viewer export ({output_format}) -- "
+            f"{summary['frames']} frame(s), {summary['stamped']} stamped, "
+            f"{summary.get('ome_zarr', 'no OME-Zarr')}, "
+            f"{summary.get('removed_tiffs', 0)} TIFF frame(s) replaced by the OME-Zarr"
+        )
     except Exception as e:  # noqa: BLE001 - convenience output, never fatal
         log(f"{ds.dataset_key}: viewer export failed (DSR output is unaffected): {e}")
 
@@ -345,7 +366,10 @@ def _deskew_result_is(registry: StatusRegistry, ds: LeafDataset, path: Path) -> 
 
 
 def _run_mip_encode_locked(
-    ds: LeafDataset, registry: StatusRegistry, mip_fps: float, declared_timepoints: int | None
+    ds: LeafDataset,
+    registry: StatusRegistry,
+    mip_fps: float,
+    declared_timepoints: int | None,
 ) -> None:
     dsr_dir = _dsr_dir_for(ds)
     registry.start_stage(ds.dataset_key, "mip_encode")
@@ -355,11 +379,16 @@ def _run_mip_encode_locked(
         # lives regardless of which one ran first.
         movies_dir = mip_movies_dir(resolve_output_base(ds.leaf_dir))
         store = processed_store_for(ds)
-        if store is not None and not _deskew_result_is(registry, ds, store):
+        if (
+            store is not None
+            and not _deskew_result_is(registry, ds, store)
+            and honour_once_product(ds, registry) is None
+        ):
             # The live lane left this store, but batch deskew made the result
             # (e.g. the stream got 0 of 100 timepoints, then the SSH backfill
             # brought the run in whole, 2026-10-24): the store is stale, and
-            # the viewer export below replaces it.
+            # the viewer export below replaces it. A once product (D10) is
+            # never stale: honouring it records it as the deskew output.
             store = None
         if store is not None:
             # The one-format live lane's processed OME-Zarr: MIPs from its
@@ -369,24 +398,35 @@ def _run_mip_encode_locked(
                 raise FileNotFoundError(f"No complete timepoints in {store}")
             n = len(next(iter(stacks.values())))
             if n > 1:
-                build_mip_movies_from_stacks(stacks, ds.leaf_dir.name, movies_dir, fps=mip_fps)
+                build_mip_movies_from_stacks(
+                    stacks, ds.leaf_dir.name, movies_dir, fps=mip_fps
+                )
             else:
-                build_poster_from_frames({f"C{c}": s[0] for c, s in stacks.items()}, movies_dir)
+                build_poster_from_frames(
+                    {f"C{c}": s[0] for c, s in stacks.items()}, movies_dir
+                )
             registry.set_triage(
                 ds.dataset_key,
                 signal_flag="ok",
-                expected_timepoints=declared_timepoints or dataset_declared_timepoints(ds),
+                expected_timepoints=declared_timepoints
+                or dataset_declared_timepoints(ds),
                 actual_timepoints=n,
             )
-            registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path=str(movies_dir))
-            log(f"{ds.dataset_key}: MIP movies from {store.name}; it is the viewer export")
+            registry.finish_stage(
+                ds.dataset_key, "mip_encode", status="done", output_path=str(movies_dir)
+            )
+            log(
+                f"{ds.dataset_key}: MIP movies from {store.name}; it is the viewer export"
+            )
             return
         if ds.kind == KIND_ZARR_PRECROPPED and dataset_timepoints(ds) > 1:
             # Time series: the staging was exploded to per-timepoint frames
             # named `<prefix>_C<c>_T<ttt>.tif` (see build_decon_staging_dir),
             # so PetaKit5D's MIP output is a `_C{c}_T{t}_MIP_z.tif` series --
             # exactly what the legacy movie builder consumes.
-            build_mip_movies_for_dataset(dsr_dir, ds.leaf_dir.name, movies_dir, fps=mip_fps)
+            build_mip_movies_for_dataset(
+                dsr_dir, ds.leaf_dir.name, movies_dir, fps=mip_fps
+            )
             by_channel = find_mip_files(dsr_dir / "MIPs")
             actual_t = max((len(v) for v in by_channel.values()), default=0)
             # Expected is what the acquisition was configured for, not what
@@ -406,7 +446,9 @@ def _run_mip_encode_locked(
             # "cell_003_GFP_488_MIP_z.tif") -- strip only ".zarr", not
             # ".ome.zarr", or every real dataset fails to match its own
             # MIP file.
-            channel_fsnames = [p.name.removesuffix(".zarr") for p in ds.channel_zarr_paths]
+            channel_fsnames = [
+                p.name.removesuffix(".zarr") for p in ds.channel_zarr_paths
+            ]
             build_poster_for_zarr_dataset(dsr_dir, channel_fsnames, movies_dir)
             # Recorded here too so a one-timepoint dataset shows "1/1" -- or
             # "1/100" when only the first timepoint of a series arrived --
@@ -419,13 +461,19 @@ def _run_mip_encode_locked(
             )
         else:
             sanitized_name = sanitize_filename(ds.master_file.name)
-            build_mip_movies_for_dataset(dsr_dir, sanitized_name, movies_dir, fps=mip_fps)
-        registry.finish_stage(ds.dataset_key, "mip_encode", status="done", output_path=str(movies_dir))
+            build_mip_movies_for_dataset(
+                dsr_dir, sanitized_name, movies_dir, fps=mip_fps
+            )
+        registry.finish_stage(
+            ds.dataset_key, "mip_encode", status="done", output_path=str(movies_dir)
+        )
         forget(ds.dataset_key)
         _reap_decon_intermediates(ds)
         _export_for_viewers(ds, dsr_dir)
     except Exception as e:  # noqa: BLE001 - isolate this dataset's failure from the rest
-        registry.finish_stage(ds.dataset_key, "mip_encode", status="failed", error=str(e))
+        registry.finish_stage(
+            ds.dataset_key, "mip_encode", status="failed", error=str(e)
+        )
         log_once(ds.dataset_key, f"{ds.dataset_key}: mip_encode failed: {e}")
 
 
@@ -473,8 +521,10 @@ def _drain_resolved_tickets(
     finished, mutating `pending` in place.
     """
     current_psf = resolve_decon_psf()
-    current = (str(current_psf) if current_psf else None,
-               decon_params_fingerprint() if current_psf else None)
+    current = (
+        str(current_psf) if current_psf else None,
+        decon_params_fingerprint() if current_psf else None,
+    )
     for dataset_key in list(pending.keys()):
         ticket_path = pending[dataset_key]
         done, failed = _ticket_resolved(ticket_path)
@@ -482,7 +532,9 @@ def _drain_resolved_tickets(
             if _ticket_lost(ticket_path):
                 del pending[dataset_key]
                 registry.finish_stage(
-                    dataset_key, "deskew", status="failed",
+                    dataset_key,
+                    "deskew",
+                    status="failed",
                     error=f"ticket lost: {ticket_path.name} is in no petakit_jobs directory",
                 )
             continue
@@ -491,7 +543,9 @@ def _drain_resolved_tickets(
 
         if failed:
             registry.finish_stage(
-                dataset_key, "deskew", status="failed",
+                dataset_key,
+                "deskew",
+                status="failed",
                 error=f"MATLAB job failed -- see {ticket_path.parent.parent / 'failed' / ticket_path.name}",
             )
             continue
@@ -516,7 +570,9 @@ def _drain_resolved_tickets(
             )
             continue
 
-        registry.finish_stage(dataset_key, "deskew", status="done", output_path=str(_dsr_dir_for(ds)))
+        registry.finish_stage(
+            dataset_key, "deskew", status="done", output_path=str(_dsr_dir_for(ds))
+        )
         _run_mip_encode(ds, registry, mip_fps)
 
 
@@ -546,7 +602,9 @@ def _as_completed_with_timeout(
         while pending:
             next_deadline = min(deadlines[f] for f in pending)
             done, pending = wait(
-                pending, timeout=max(0.0, next_deadline - time.monotonic()), return_when=FIRST_COMPLETED
+                pending,
+                timeout=max(0.0, next_deadline - time.monotonic()),
+                return_when=FIRST_COMPLETED,
             )
             for f in done:
                 yield f, futures[f]
@@ -575,7 +633,9 @@ def _new_pool(num_workers: int) -> ProcessPoolExecutor:
     return ProcessPoolExecutor(max_workers=num_workers, mp_context=_POOL_CONTEXT)
 
 
-def _without_gave_up(datasets: list[LeafDataset], registry: StatusRegistry) -> list[LeafDataset]:
+def _without_gave_up(
+    datasets: list[LeafDataset], registry: StatusRegistry
+) -> list[LeafDataset]:
     """Drop datasets with a stage that failed MAX_STAGE_FAILURES times in a
     row. Without this every failed stage was retried on every --watch pass:
     on 2026-10-10 eleven failures that can never succeed (an unsupported
@@ -660,7 +720,9 @@ def run_backfill(
 
     if discover_only:
         registry.close()
-        log(f"Registered {len(datasets)} dataset(s) as pending. No processing run (--discover-only).")
+        log(
+            f"Registered {len(datasets)} dataset(s) as pending. No processing run (--discover-only)."
+        )
         return
 
     num_workers = workers or max(1, min(8, mp.cpu_count() // 2))
@@ -694,12 +756,15 @@ def run_backfill(
         "(signal check + frame count + preview)..."
     )
     signal_flags: dict[str, str] = {
-        ds.dataset_key: (registry.get_dataset(ds.dataset_key) or {}).get("signal_flag") or "unknown"
+        ds.dataset_key: (registry.get_dataset(ds.dataset_key) or {}).get("signal_flag")
+        or "unknown"
         for ds in datasets
         if registry.is_stage_done(ds.dataset_key, "roi_detect")
     }
     pool = _new_pool(num_workers)
-    futures = {pool.submit(_triage_worker, ds, registry_path): ds for ds in triage_candidates}
+    futures = {
+        pool.submit(_triage_worker, ds, registry_path): ds for ds in triage_candidates
+    }
     for future, ds in _as_completed_with_timeout(pool, futures, _TRIAGE_TASK_TIMEOUT_S):
         if not future.done():
             log(
@@ -708,7 +773,9 @@ def run_backfill(
                 "(worker abandoned, may still be running in the background)"
             )
             registry.finish_stage(
-                ds.dataset_key, "roi_detect", status="failed",
+                ds.dataset_key,
+                "roi_detect",
+                status="failed",
                 error=f"triage timed out after {_TRIAGE_TASK_TIMEOUT_S:.0f}s",
             )
             signal_flags[ds.dataset_key] = "unknown"
@@ -726,9 +793,15 @@ def run_backfill(
         f"Triage complete. {dud_count} likely-dud dataset(s) "
         "deprioritized to the end of the crop queue (still processed, just last)."
     )
-    datasets.sort(key=lambda ds: _SIGNAL_PRIORITY.get(signal_flags.get(ds.dataset_key, "unknown"), 1))
+    datasets.sort(
+        key=lambda ds: _SIGNAL_PRIORITY.get(
+            signal_flags.get(ds.dataset_key, "unknown"), 1
+        )
+    )
 
-    log(f"Phase A+B: cropping ({num_workers} workers) and polling deskew/MIP as tickets resolve...")
+    log(
+        f"Phase A+B: cropping ({num_workers} workers) and polling deskew/MIP as tickets resolve..."
+    )
     pool = _new_pool(num_workers)
     futures = {
         pool.submit(_crop_worker, ds, registry_path, legacy_flags[ds.dataset_key]): ds
@@ -772,10 +845,16 @@ def run_backfill(
             _run_mip_encode(dataset_by_key[dataset_key], registry, mip_fps)
         _drain_resolved_tickets(pending, dataset_by_key, registry, mip_fps)
 
-    log(f"Phase A complete. {len(pending)} dataset(s) still awaiting deskew resolution.")
+    log(
+        f"Phase A complete. {len(pending)} dataset(s) still awaiting deskew resolution."
+    )
     _finish_pending(
-        pending, dataset_by_key, registry, mip_fps,
-        wait=wait_for_pending, poll_interval_s=poll_interval_s,
+        pending,
+        dataset_by_key,
+        registry,
+        mip_fps,
+        wait=wait_for_pending,
+        poll_interval_s=poll_interval_s,
     )
 
     registry.close()
@@ -842,7 +921,9 @@ def watch_backfill(
         # they're acquired, lease or not; see backfill.live_index.
         from backfill.live_index import LIVE_TICK_S, start_live_index_thread
 
-        start_live_index_thread(registry_path, roots, decon_psf=resolve_decon_psf(), mip_fps=mip_fps)
+        start_live_index_thread(
+            registry_path, roots, decon_psf=resolve_decon_psf(), mip_fps=mip_fps
+        )
         log(f"Live index: following streamed sessions every {LIVE_TICK_S:.0f}s.")
     paused = False
     while True:
@@ -851,7 +932,9 @@ def watch_backfill(
         # servers won't take backfill tickets anyway). See opym.lanes.
         if lanes.live_lease_active():
             if not paused:
-                log("Live acquisition in progress: pausing until its lease is released.")
+                log(
+                    "Live acquisition in progress: pausing until its lease is released."
+                )
                 paused = True
             time.sleep(_LEASE_POLL_S)
             continue
@@ -873,5 +956,7 @@ def watch_backfill(
         except Exception as e:  # noqa: BLE001 - one bad pass must not kill the service
             log(f"watch pass failed: {e!r}")
         elapsed = time.monotonic() - start
-        log(f"Pass took {elapsed:.1f}s. Sleeping {watch_interval_s:.0f}s until next scan.")
+        log(
+            f"Pass took {elapsed:.1f}s. Sleeping {watch_interval_s:.0f}s until next scan."
+        )
         time.sleep(watch_interval_s)

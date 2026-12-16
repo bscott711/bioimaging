@@ -73,7 +73,9 @@ def connect_ro(path: Path) -> sqlite3.Connection | None:
     return conn
 
 
-def commit_retry(conn: sqlite3.Connection, attempts: int = 20, delay: float = 5.0) -> None:
+def commit_retry(
+    conn: sqlite3.Connection, attempts: int = 20, delay: float = 5.0
+) -> None:
     """Commit, riding out another process (hasher / report) holding the write lock."""
     import time
 

@@ -9,6 +9,7 @@ files plus three small JSON metadata files. The original store is never touched.
 Source array axes (from .zarray shape + acquisition settings): (T, Z, C, Y, X) with C == 1.
 The wrapper drops the singleton channel and presents a 4D (T, Z, Y, X) array as scale "0".
 """
+
 import json
 import os
 import sys
@@ -18,10 +19,10 @@ from pathlib import Path
 # PLACEHOLDERS.  stepSizeUm=0.1 comes from AcqSettings.txt (galvo slice step);
 # lateral sampling was not recorded by the pipeline.  Fix in ChimeraX afterward
 # with:  volume #N voxelSize <x>,<y>,<z>
-T_SCALE = 7.0    # seconds between timepoints (AcqSettings timepointInterval)
-Z_SCALE = 0.1    # micrometer  (AcqSettings stepSizeUm)
-Y_SCALE = 0.1    # micrometer  (PLACEHOLDER)
-X_SCALE = 0.1    # micrometer  (PLACEHOLDER)
+T_SCALE = 7.0  # seconds between timepoints (AcqSettings timepointInterval)
+Z_SCALE = 0.1  # micrometer  (AcqSettings stepSizeUm)
+Y_SCALE = 0.1  # micrometer  (PLACEHOLDER)
+X_SCALE = 0.1  # micrometer  (PLACEHOLDER)
 
 
 def main(src: str, dst: str | None = None) -> None:
@@ -64,8 +65,10 @@ def main(src: str, dst: str | None = None) -> None:
                     {
                         "path": "0",
                         "coordinateTransformations": [
-                            {"type": "scale",
-                             "scale": [T_SCALE, Z_SCALE, Y_SCALE, X_SCALE]},
+                            {
+                                "type": "scale",
+                                "scale": [T_SCALE, Z_SCALE, Y_SCALE, X_SCALE],
+                            },
                         ],
                     }
                 ],
@@ -86,7 +89,7 @@ def main(src: str, dst: str | None = None) -> None:
 
     # --- symlink every chunk:  0/<i>/<j>/0/0  ->  <src>/<i>.<j>.0.0.0 ---
     # original chunk grid is (nT, nZ, 1, 1, 1); wrapper grid is (nT, nZ, 1, 1)
-    n_ct = -(-T // ct)   # ceil
+    n_ct = -(-T // ct)  # ceil
     n_cz = -(-Z // cz)
     n = 0
     missing = 0
@@ -103,7 +106,7 @@ def main(src: str, dst: str | None = None) -> None:
             n += 1
     print(f"wrapper written: {dst}")
     print(f"  chunk symlinks: {n}   (missing source chunks: {missing})")
-    print(f"  open in ChimeraX:  open \"{dst}\"")
+    print(f'  open in ChimeraX:  open "{dst}"')
 
 
 if __name__ == "__main__":
