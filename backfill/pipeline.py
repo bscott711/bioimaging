@@ -31,13 +31,7 @@ from opym.core import run_processing_job
 # Decon + DSR settings live in opym.decon_config, shared with the live lane
 # (opym.stream.live) so both paths build identical tickets. The rationale for
 # every value is documented there.
-from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing callers
-    DECON_DAMP_FACTOR,
-    DECON_EDGE_EROSION,
-    DECON_HANN_WIN_BOUNDS,
-    DECON_OTF_CUM_THRESH,
-    DECON_WIENER_ALPHA,
-    DSR_INTERP_METHOD,
+from opym.decon_config import (
     decon_params_fingerprint,
     deskew_decon_kwargs,
     dsr_dir_name_for,

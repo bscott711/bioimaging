@@ -92,8 +92,8 @@ def decide(f: Facts) -> Verdict:
         reasons.append("labelled keep")
     reasons += [
         f"copy {k.rsplit('/', 2)[-2]}/{k.rsplit('/', 1)[-1]} labelled keep"
-        for k, l in f.sibling_labels.items()
-        if l.label == "keep"
+        for k, sib in f.sibling_labels.items()
+        if sib.label == "keep"
     ]
     if reasons:
         # a delete label colliding with protection is surfaced, not silently kept
@@ -108,7 +108,7 @@ def decide(f: Facts) -> Verdict:
         problems: list[str] = []
         if lab.source != "human":
             problems.append(f"label came from {lab.source}, not a human decision")
-        conflicts = [k for k, l in f.sibling_labels.items() if l.label != "delete"]
+        conflicts = [k for k, sib in f.sibling_labels.items() if sib.label != "delete"]
         if conflicts:
             problems.append(f"another copy is labelled differently ({len(conflicts)})")
         lab_t, rep_t = _parse(lab.updated_at), _parse(f.reprocessed_at)
