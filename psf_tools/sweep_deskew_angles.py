@@ -17,7 +17,6 @@ file without a `spacing` tag cannot say it).
 """
 
 import argparse
-import time
 from pathlib import Path
 
 import numpy as np

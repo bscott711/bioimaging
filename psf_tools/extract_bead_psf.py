@@ -68,28 +68,23 @@ def detect_beads(
     print(f"Running blob_log on data of shape {data.shape}...")
 
     # We want a 3D volume (Z, Y, X) for blob_log
-    idx = None
     if data.ndim == 4:
         # Assuming (Z, C, Y, X) based on shape (200, 2, 2400, 2400)
         # User specified there are two channels.
         if data.shape[1] < data.shape[0]:  # index 1 is likely channel
             process_data = data[:, channel, :, :]
-            idx = (slice(None), channel, slice(None), slice(None))
             print(
                 f"Data has 4 dims (assumed Z,C,Y,X). Extracted channel {channel}. Shape is now {process_data.shape}."
             )
         else:  # maybe T, Z, Y, X
             process_data = data[0, :, :, :]
-            idx = (0, slice(None), slice(None), slice(None))
             print(f"Data has 4 dims. Extracted T=0. Shape is now {process_data.shape}.")
     elif data.ndim > 4:
         # Just grab the first of everything else
         process_data = data[0, 0, :, :, :]
-        idx = (0, 0, slice(None), slice(None), slice(None))
         print(f"Data has >4 dims. Extracted a 3D volume of shape {process_data.shape}.")
     else:
         process_data = data
-        idx = ()
 
     y_offset = 0
     x_offset = 0

@@ -31,7 +31,10 @@ def render(psf_path: Path, fit_json: Path, out_png: Path, rank: int = 0) -> floa
     mod = raw_psf(to_model(np.array(r["x"]), base), meas.shape)
     k0, u0, v0 = np.unravel_index(meas.argmax(), meas.shape)
     fig, ax = plt.subplots(3, 4, figsize=(17, 11))
-    lg = lambda a: np.log10(np.clip(a / a.max(), 1e-6, None))
+
+    def lg(a):
+        return np.log10(np.clip(a / a.max(), 1e-6, None))
+
     for col, (name, a) in enumerate((("measured", meas), ("model", mod))):
         ax[0, 2 * col].imshow(
             lg(a.max(axis=2)).T, origin="lower", vmin=-4.5, vmax=0, aspect="auto"
