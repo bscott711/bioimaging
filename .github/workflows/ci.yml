@@ -1,0 +1,47 @@
+name: CI
+
+# Lint only. The tests are not run here: they need `matlabengine` (a local MATLAB
+# install), CUDA torch and an editable sibling checkout of opym (`../opym_local`),
+# none of which a hosted runner has, so the tests stay local.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main] # the default branch; change it if yours is not main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RUFF: ruff # pin if the repo locks a version, for example ruff@0.12.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the diff needs the base commit
+      - uses: astral-sh/setup-uv@v7
+      - name: Ruff on the changed Python files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE=HEAD~1
+          fi
+          # no parent commit (first push): compare with the empty tree
+          git rev-parse -q --verify "$BASE^{commit}" >/dev/null ||
+            BASE=$(git hash-object -t tree /dev/null)
+          git diff -z --name-only --diff-filter=d "$BASE" HEAD -- '*.py' '*.pyi' \
+            > "$RUNNER_TEMP/changed"
+          if [ ! -s "$RUNNER_TEMP/changed" ]; then
+            echo "no changed Python files"
+            exit 0
+          fi
+          xargs -0 uvx "$RUFF" check --force-exclude < "$RUNNER_TEMP/changed"
+          xargs -0 uvx "$RUFF" format --check --force-exclude < "$RUNNER_TEMP/changed"
