@@ -92,8 +92,10 @@ settings). Never import a test module from another directory (conftest isolation
   `backfill.cli` and refuses to run if the path is not under its tmp dir. `opym.petakit.QUEUE_DIR` ignores
   `PETAKIT_JOBS_DIR`; production code still writes there unless the caller passes `queue_dir=` (open: ask opym to pass
   `lanes.backfill_queue_dir()`), and only the conftest redirect and guard protect tests.
-- Ordering risks in `pipeline.py`: old `Decon/` and DSR are deleted before a new ticket is admitted (PL-01); a superseded
-  in-flight ticket is not cancelled (PL-02); errors are logged but not recorded (PL-10).
+- Submit ordering in `pipeline.py` (PR #56): inside the admission lock the old `Decon/` and DSR are renamed to
+  `<name>.superseded-<utc>-<pid>` and deleted only once a collected ticket is accepted as `done` (`cli._collect_ticket`);
+  those `*.superseded-*` dirs beside `Decon/` / `DSR_*` are kept copies, not litter. Failures are recorded with
+  `finish_stage(failed)` and a running ticket made with other settings is left alone, not cancelled.
 - Storage triage only suggests. The PI deletes; do not delete datasets under `/mmfs1` or `/mmfs2`, and tests and scripts
   must not write there.
 - Channel 2 is magenta everywhere (viewers, OME metadata, movies); never red-green.

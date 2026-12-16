@@ -11,21 +11,22 @@ missing `_metadata.txt`) must not abort the rest.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
 import shutil
 import time
 import traceback
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 import tifffile
 import zarr
 from opym.core import run_processing_job
-from opym.discovery import LeafDataset, parse_zarr_group_prefix
+from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset, parse_zarr_group_prefix
 from opym.metadata import (
     GUESSED_Z_STEP_UM,
     parse_expected_timepoints,
@@ -58,6 +59,7 @@ from psf_tools.extraction_plan import get_extraction_plan
 
 from backfill.log import log, log_once
 from backfill.mip_movie import encode_poster_image, normalize_for_video
+from backfill.tickets import find_inflight_ticket, read_ticket_parameters, ticket_lost
 
 # Decon + DSR settings live in opym.decon_config, shared with the live lane
 # (opym.stream.live) so both paths build identical tickets. The rationale for
@@ -73,6 +75,7 @@ from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing ca
     deskew_decon_kwargs,
     dsr_dir_name_for,
     resolve_decon_psf,
+    ticket_decon_fingerprint,
 )
 from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
 
@@ -277,19 +280,128 @@ def _open_lazy_zarr(master_file: Path) -> zarr.Array:
     return zarr.open(store, mode="r")
 
 
-def _clean_stale_deskew_output(dsr_dir: Path) -> None:
-    """A retried deskew ticket resubmits against the same `dsr_dir` a prior
-    failed attempt already wrote into -- confirmed via a real failed job
-    log where PetaKit5D's `save('-v7.3', [dsrPath, '/parameters.mat'], pr)`
-    failed with "Unable to write to file ... because it appears to be
-    corrupt" against a half-written `parameters.mat` left behind by that
-    earlier crash. Every subsequent retry hits the exact same corrupt-file
-    error regardless of whether the underlying cause was fixed, since
-    nothing ever clears the half-written state. Removing `dsr_dir` before
-    resubmitting gives each retry a genuinely clean attempt.
-    """
-    if dsr_dir.exists():
-        shutil.rmtree(dsr_dir)
+SUPERSEDED_MARK = ".superseded-"
+# What follows `<name>` in a set-aside copy (`_set_aside`): the mark, the UTC
+# stamp, the pid, and a collision counter.
+_SUPERSEDED_SUFFIX = re.compile(r"\.superseded-\d{8}T\d{6}Z-\d+(?:-\d+)?")
+
+# How the z-step guard's `failed` deskew error starts. The backfill's give-up
+# exemption for `blocked` datasets keys on it, so only this failure is exempt.
+Z_STEP_GUARD_PREFIX = "cannot determine z step"
+
+
+def _stale_output_dirs(data_dir: Path, psf: Path | None) -> list[Path]:
+    """The output directories a new ticket for `data_dir` must not find there:
+    PetaKit5D skips any frame whose output already exists, so output left by
+    another configuration (or by a run that crashed) is reused as is, and a
+    half-written `parameters.mat` makes every retry fail the same way. The DSR
+    directory, and with a PSF the `Decon/` that holds it. Without a PSF a
+    `Decon/` here is a previous deconvolved result, not stale output of the
+    run being submitted, so turning decon off must not touch it. Outermost
+    only: `Decon/DSR_decon` is inside `Decon/`."""
+    candidates = [dsr_output_dir(data_dir, psf)]
+    if psf:
+        candidates.append(data_dir / "Decon")
+    return [
+        c for c in candidates if not any(o != c and o in c.parents for o in candidates)
+    ]
+
+
+def _is_real_dir(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink()
+
+
+def _set_aside(dirs: Iterable[Path]) -> list[tuple[Path, Path]]:
+    """Rename each existing real directory to `<name>.superseded-<utc>-<pid>`
+    in its own parent (a rename within one filesystem: nothing is copied or
+    deleted, and `_restore_aside` undoes it). Symlinks are never followed or
+    moved. Returns (original, aside) pairs; on a failure partway the ones
+    already moved are put back before the error propagates."""
+    moved: list[tuple[Path, Path]] = []
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        for d in dirs:
+            if not _is_real_dir(d):
+                continue
+            base = f"{d.name}{SUPERSEDED_MARK}{stamp}-{os.getpid()}"
+            target, n = d.with_name(base), 0
+            while target.exists() or target.is_symlink():
+                n += 1
+                target = d.with_name(f"{base}-{n}")
+            d.rename(target)
+            moved.append((d, target))
+    except BaseException:
+        _restore_aside(moved)
+        raise
+    return moved
+
+
+def _restore_aside(moved: Iterable[tuple[Path, Path]]) -> None:
+    for original, aside in moved:
+        try:
+            aside.rename(original)
+        except OSError as e:
+            log(
+                f"could not restore {original} from {aside.name}: {e} "
+                f"-- it is still at {aside}"
+            )
+
+
+def stale_output_dirs_for(ds: LeafDataset, psf: Path | None) -> list[Path]:
+    """`_stale_output_dirs` of a dataset's ticket `dataDir`, for the PSF the
+    ticket was made with (None = deskew-only): the zarr staging dir, or the TIFF
+    crop working dir."""
+    if ds.kind == KIND_ZARR_PRECROPPED:
+        data_dir = zarr_deskew_data_dir(ds, psf)
+    else:
+        data_dir = resolve_deskew_working_dir(ds.master_file)
+    return _stale_output_dirs(data_dir, psf)
+
+
+def superseded_copies(dirs: Iterable[Path]) -> list[Path]:
+    """The set-aside copies of `dirs` that `_set_aside` made: real directories
+    beside each one named exactly `<name>.superseded-<utc>-<pid>` (with the
+    `-<n>` of a name collision). Anything else that merely starts the same way
+    (a note, a symlink) is not ours and is not listed. Never raises."""
+    found: list[Path] = []
+    for d in dirs:
+        try:
+            candidates = sorted(
+                d.parent.glob(f"{glob.escape(d.name)}{SUPERSEDED_MARK}*")
+            )
+        except OSError as e:
+            log(f"could not look for superseded copies of {d}: {e}")
+            continue
+        for entry in candidates:
+            suffix = entry.name[len(d.name) :]
+            try:
+                if _SUPERSEDED_SUFFIX.fullmatch(suffix) and _is_real_dir(entry):
+                    found.append(entry)
+            except OSError as e:
+                log(f"could not inspect superseded copy {entry}: {e}")
+    return found
+
+
+def discard_superseded(dirs: Iterable[Path]) -> None:
+    """Remove the set-aside copies of `dirs`. Called only once a new ticket for
+    the dataset has succeeded and been accepted (`cli._collect_ticket`): until
+    then the copy is the only old output there is. An error is logged per
+    directory and never raised, a leftover costs disk, not correctness."""
+    for old in superseded_copies(dirs):
+        try:
+            shutil.rmtree(old)
+            log(f"removed superseded copy {old}")
+        except OSError as e:
+            log(f"could not remove superseded copy {old}: {e}")
+
+
+def kept_copies_note(copies: Iterable[Path]) -> str:
+    """The sentence a recorded error or log line adds when set-aside copies of
+    the old output are still on disk ("" when there are none)."""
+    copies = list(copies)
+    if not copies:
+        return ""
+    return f" (old output kept as {', '.join(str(c) for c in copies)})"
 
 
 def _channels_to_output(
@@ -616,14 +728,160 @@ def _backfill_lane_closed(ds: LeafDataset) -> bool:
     return True
 
 
-def _admitted_submit(**kwargs) -> Path | None:
+@dataclass
+class SubmitReport:
+    """What `_admitted_submit` did besides returning the ticket: `adopted` is
+    the `parameters` of an in-flight ticket it returned INSTEAD of writing a new
+    one (None when it wrote one); `moved` the (original, aside) pairs it renamed
+    for this ticket (named in the error if recording the submission then fails)."""
+
+    adopted: dict | None = None
+    moved: list[tuple[Path, Path]] = field(default_factory=list)
+
+
+def _ticket_data_dir(input_target: Path) -> Path | None:
+    """The `dataDir` `submit_remote_deskew_job` will put in the ticket for this
+    `input_target` (it resolves a master file to its crop working dir)."""
+    try:
+        target = Path(input_target).resolve()
+        return resolve_deskew_working_dir(target) if target.is_file() else target
+    except (OSError, FileNotFoundError):
+        return None
+
+
+def _admitted_submit(
+    *, aside: Iterable[Path] = (), report: SubmitReport | None = None, **kwargs
+) -> Path | None:
     """`submit_remote_deskew_job` under the backfill admission lock, so parallel
     Phase A workers can't all see room and overshoot the cap together. None
-    if the lane closed since the pre-check."""
+    if the lane closed since the pre-check, in which case nothing on disk has
+    changed.
+
+    Inside the lock and only once admitted: (1) a ticket for this same
+    `dataDir` that is already in flight (written by a pass that died before it
+    recorded it) is returned instead of writing a second one, with its
+    parameters in `report.adopted`; (2) the `aside` directories (the old output
+    this ticket replaces) are renamed to `<name>.superseded-*`; (3) the ticket
+    is written. If that raises, the directories are renamed back. The caller
+    records the registry rows. The copies are not deleted here or by the
+    caller: only collecting the ticket as `done` removes them
+    (`discard_superseded`).
+
+    The ticket goes to the lane the admission check counts."""
+    queue_dir = kwargs.setdefault("queue_dir", lanes.backfill_queue_dir())
     with lanes.backfill_admission(backfill_max_inflight()) as admitted:
         if not admitted:
             return None
-        return submit_remote_deskew_job(**kwargs)
+        data_dir = (
+            _ticket_data_dir(kwargs["input_target"])
+            if "input_target" in kwargs
+            else None
+        )
+        inflight = find_inflight_ticket(queue_dir, data_dir) if data_dir else None
+        if inflight is not None:
+            if report is not None:
+                report.adopted = read_ticket_parameters(inflight) or {}
+            return inflight
+        moved = _set_aside(aside)
+        try:
+            ticket = submit_remote_deskew_job(**kwargs)
+        except BaseException:
+            _restore_aside(moved)
+            raise
+        if report is not None:
+            report.moved = moved
+        return ticket
+
+
+def _record_submission(
+    registry: StatusRegistry,
+    ds: LeafDataset,
+    ticket_path: Path,
+    decon_psf: Path | None,
+    report: SubmitReport,
+) -> None:
+    """The registry rows for a ticket that is now in flight. An adopted ticket
+    keeps the provenance it was written with (as collection reads it back from
+    the finished ticket), so if the settings have changed since, the next pass
+    sees the mismatch instead of trusting it."""
+    if report.adopted is not None:
+        psf = report.adopted.get("psf_ref") or report.adopted.get("psf_path") or None
+        registry.set_decon_psf(ds.dataset_key, str(psf) if psf else None)
+        registry.set_decon_params(
+            ds.dataset_key, ticket_decon_fingerprint(report.adopted)
+        )
+        log(f"{ds.dataset_key}: adopted the in-flight ticket {ticket_path.name}")
+    else:
+        registry.set_decon_psf(ds.dataset_key, str(decon_psf) if decon_psf else None)
+        registry.set_decon_params(
+            ds.dataset_key, decon_params_fingerprint() if decon_psf else None
+        )
+    registry.start_stage(ds.dataset_key, "deskew", ticket_path=str(ticket_path))
+    # The MIPs on disk were made from the output this ticket replaces. A
+    # `done` row left behind made opym-dashboard report ~450 re-submitted
+    # datasets as finished, showing their old movies, for days.
+    registry.reset_stage(ds.dataset_key, "mip_encode")
+
+
+def _record_admitted_submission(
+    registry: StatusRegistry,
+    ds: LeafDataset,
+    ticket_path: Path,
+    decon_psf: Path | None,
+    report: SubmitReport,
+) -> None:
+    """`_record_submission` for a ticket `_admitted_submit` just wrote. If the
+    registry write raises, the ticket is queued and the old output is set aside
+    (nothing is deleted or restored: the ticket may run, and a later pass adopts
+    it); the error that `_record_deskew_failure` records names the copies."""
+    try:
+        _record_submission(registry, ds, ticket_path, decon_psf, report)
+    except Exception as e:
+        kept = [aside for _original, aside in report.moved]
+        e.kept_aside = kept  # type: ignore[attr-defined]
+        raise
+
+
+def _record_deskew_failure(
+    registry: StatusRegistry, ds: LeafDataset, error: Exception
+) -> None:
+    """A dataset-specific exception while staging or submitting is a failed
+    deskew (counted towards the give-up limit), not just a log line that
+    leaves the row looking untouched."""
+    kept = kept_copies_note(getattr(error, "kept_aside", ()))
+    try:
+        registry.finish_stage(
+            ds.dataset_key,
+            "deskew",
+            status="failed",
+            error=f"{type(error).__name__}: {error}{kept}",
+        )
+    except Exception as e:  # noqa: BLE001 - never mask the original error
+        log(f"{ds.dataset_key}: could not record the deskew failure: {e}")
+
+
+def _live_ticket_to_keep(
+    registry: StatusRegistry, ds: LeafDataset, decon_psf: Path | None
+) -> Path | None:
+    """The ticket of this dataset's `running` deskew row if it must be left
+    alone: it is for the configuration we want, or (whatever it was made with)
+    it is still queued, claimed, being requeued, or finished but not yet
+    collected. Staging or clearing output under such a ticket would corrupt
+    it; a ticket made with other settings is superseded by collection, which
+    requeues it. Only a lost ticket (and no matching settings) falls through
+    to a resubmit."""
+    existing = registry.get_stage(ds.dataset_key, "deskew")
+    if not (existing and existing["status"] == "running" and existing["ticket_path"]):
+        return None
+    ticket = Path(existing["ticket_path"])
+    # Provenance is recorded at SUBMIT time, so a genuinely running job already
+    # matches; a `running` row left over from an interrupted deskew-only pass
+    # does not, but its ticket may still be in flight.
+    if decon_provenance_matches(registry, ds.dataset_key, decon_psf) or not ticket_lost(
+        ticket
+    ):
+        return ticket
+    return None
 
 
 def _store_channel_label(name: str) -> str:
@@ -693,37 +951,53 @@ def submit_deskew_ticket(
     ):
         return None
 
-    existing = registry.get_stage(ds.dataset_key, "deskew")
-    # Reuse an in-flight ticket only when it is for the configuration we
-    # want. Provenance is recorded at SUBMIT time (see set_decon_psf below),
-    # so a genuinely running job already matches; a `running` row left over
-    # from an interrupted deskew-only pass does not, and would otherwise pin
-    # the dataset to a ticket that will never produce decon output.
-    if (
-        existing
-        and existing["status"] == "running"
-        and existing["ticket_path"]
-        and decon_provenance_matches(registry, ds.dataset_key, decon_psf)
-    ):
-        return Path(existing["ticket_path"])
+    kept = _live_ticket_to_keep(registry, ds, decon_psf)
+    if kept is not None:
+        return kept
     if _backfill_lane_closed(ds):
         return None
-    # Past both early returns, so we are definitely submitting -- which means
-    # whatever is on disk was made by a *different* configuration than the one
-    # we are about to run (or by a run that crashed), and must not be left for
-    # PetaKit5D to reuse. See submit_zarr_deskew_ticket for the full reasoning;
-    # the gate used to be `status == "failed"`, which missed the case that
-    # actually broke production: a parameter retune re-submitting over `done`.
-    #
-    # Requires an existing row, unlike the zarr path. `work_dir` here is the
-    # crop stage's output dir, which is also where the older manual `opym` CLI
-    # wrote its own `Decon/` -- so with no row at all we cannot tell this
-    # pipeline's stale output from a hand-run result that predates it, and
-    # deleting the latter is not ours to do. A row means this pipeline has
-    # submitted for this dataset before and owns what is there.
+    try:
+        return _stage_and_submit_tiff(ds, tiff_out_dir, registry, decon_psf)
+    except Exception as e:
+        _record_deskew_failure(registry, ds, e)
+        raise
+
+
+def _stage_and_submit_tiff(
+    ds: LeafDataset,
+    tiff_out_dir: Path,
+    registry: StatusRegistry,
+    decon_psf: Path | None,
+) -> Path | None:
+    """The part of `submit_deskew_ticket` that can fail for this dataset alone.
+
+    Past the early returns we are definitely submitting, which means whatever
+    is on disk was made by a *different* configuration than the one we are
+    about to run (or by a run that crashed), and must not be left for
+    PetaKit5D to reuse (see `_stale_output_dirs`; the gate used to be
+    `status == "failed"`, which missed the case that actually broke
+    production: a parameter retune re-submitting over `done`). It is set aside
+    only once the ticket is admitted and removed only once the new ticket has
+    succeeded (see `_admitted_submit`, `cli._collect_ticket`), so a deferral, a
+    failed submit or a failed job loses nothing.
+
+    A deskew row that records a `ticket_path` or an `output_path` means this
+    pipeline has handled the dataset before (162 of 890 production `done` rows
+    predate `ticket_path`, but all have `output_path`), so it owns what is on
+    disk and sets it aside as the zarr path does. Unlike the zarr path it needs
+    that evidence: `work_dir` here is the crop stage's output dir, which is
+    also where the older manual `opym` CLI wrote its own `Decon/`, so we cannot
+    tell this pipeline's stale output from a hand-run result that predates it,
+    and moving the latter is not ours to do. A bare row proves nothing:
+    `finish_stage` COALESCEs both paths, so a refusal or a PSF-map failure on a
+    never-processed dataset leaves a `failed` row with neither. With a PSF and
+    a `Decon/` already there, the ticket would be reused as is by PetaKit5D, so
+    it is refused for a person to look at instead; the refusal's own row has no
+    paths, so it persists on every pass.
+    """
     # A legacy OME-TIFF dataset has no wavelength in its channel patterns
     # (`_C00`, `CamA`), so with a PSF map active it takes the map's `default`
-    # or fails here, before anything below deletes or submits.
+    # or fails here, before anything below is set aside, refused or submitted.
     channel_patterns_str = scan_channel_patterns(tiff_out_dir)
     channel_patterns = (
         channel_patterns_str.split(", ") if channel_patterns_str else None
@@ -735,20 +1009,36 @@ def submit_deskew_ticket(
     except (PsfMapError, FileNotFoundError) as err:
         _fail_deskew_for_psf_map(ds, registry, err)
         return None
-    if existing:
-        try:
-            work_dir = resolve_deskew_working_dir(ds.master_file)
-            _clean_stale_deskew_output(dsr_output_dir(work_dir, decon_psf))
-            _clean_stale_deskew_output(work_dir / "Decon")
-        except FileNotFoundError:
-            pass
+    try:
+        work_dir = resolve_deskew_working_dir(ds.master_file)
+    except FileNotFoundError:
+        work_dir = None  # the submit below raises the same, and it is recorded
+    aside: list[Path] = []
+    if work_dir is not None:
+        row = registry.get_stage(ds.dataset_key, "deskew")
+        paths_on_row = dict(row) if row else {}
+        if paths_on_row.get("ticket_path") or paths_on_row.get("output_path"):
+            aside = _stale_output_dirs(work_dir, decon_psf)
+        elif decon_psf and _is_real_dir(work_dir / "Decon"):
+            msg = (
+                f"{work_dir / 'Decon'} exists but this pipeline never submitted "
+                "the dataset: "
+                "not deconvolving over a result it did not make (move or delete it, "
+                "then --retry-failed)"
+            )
+            log_once(ds.dataset_key, f"{ds.dataset_key}: SKIP -- {msg}")
+            registry.finish_stage(ds.dataset_key, "deskew", status="failed", error=msg)
+            return None
 
     paths = derive_paths(
         ds.master_file, OutputFormat.ZARR
     )  # only used for its metadata_file path
     z_step_um = parse_z_step(paths.metadata_file, default_z_step=GUESSED_Z_STEP_UM)
 
+    report = SubmitReport()
     ticket_path = _admitted_submit(
+        aside=aside,
+        report=report,
         input_target=ds.master_file,
         z_step_um=z_step_um,
         deskew=True,
@@ -760,15 +1050,7 @@ def submit_deskew_ticket(
     )
     if ticket_path is None:
         return None
-    registry.set_decon_psf(ds.dataset_key, str(decon_psf) if decon_psf else None)
-    registry.set_decon_params(
-        ds.dataset_key, decon_params_fingerprint() if decon_psf else None
-    )
-    registry.start_stage(ds.dataset_key, "deskew", ticket_path=str(ticket_path))
-    # The MIPs on disk were made from the output this ticket replaces. A
-    # `done` row left behind made opym-dashboard report ~450 re-submitted
-    # datasets as finished, showing their old movies, for days.
-    registry.reset_stage(ds.dataset_key, "mip_encode")
+    _record_admitted_submission(registry, ds, ticket_path, decon_psf, report)
     return ticket_path
 
 
@@ -812,7 +1094,19 @@ def _zarr_store_is_ready(store: Path) -> bool:
 # as `done`. Override with OPYM_ZARR_SETTLE_SECONDS (tests set 0). The default is the
 # backfill receiver's own settle window (opym).
 def _zarr_settle_seconds() -> float:
-    return float(os.environ.get("OPYM_ZARR_SETTLE_SECONDS", DEFAULT_SETTLE_S))
+    raw = os.environ.get("OPYM_ZARR_SETTLE_SECONDS")
+    if raw is None:
+        return DEFAULT_SETTLE_S
+    try:
+        return float(raw)
+    except ValueError:
+        # One bad value must not fail every zarr dataset on every pass.
+        log_once(
+            "OPYM_ZARR_SETTLE_SECONDS",
+            f"OPYM_ZARR_SETTLE_SECONDS={raw!r} is not a number "
+            f"-- using the default {DEFAULT_SETTLE_S:g} s",
+        )
+        return DEFAULT_SETTLE_S
 
 
 def store_newest_mtime(store: Path) -> float:
@@ -1594,25 +1888,27 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         )
         registry.reset_stage(ds.dataset_key, "mip_encode")
 
-    existing = registry.get_stage(ds.dataset_key, "deskew")
-    # Reuse an in-flight ticket only when it is for the configuration we
-    # want. Provenance is recorded at SUBMIT time (see set_decon_psf below),
-    # so a genuinely running job already matches; a `running` row left over
-    # from an interrupted deskew-only pass does not, and would otherwise pin
-    # the dataset to a ticket that will never produce decon output.
-    if (
-        existing
-        and existing["status"] == "running"
-        and existing["ticket_path"]
-        and decon_provenance_matches(registry, ds.dataset_key, decon_psf)
-    ):
-        return Path(existing["ticket_path"])
+    kept = _live_ticket_to_keep(registry, ds, decon_psf)
+    if kept is not None:
+        return kept
     if _live_lane_owns_deskew(ds, registry, decon_psf):
         return None
     if _backfill_lane_closed(ds):
         return None
-    # Before anything below creates staging dirs or clears old output: a store
-    # still arriving, or one a transfer left without its pixel data, is skipped.
+    try:
+        return _stage_and_submit_zarr(ds, registry, decon_psf)
+    except Exception as e:
+        _record_deskew_failure(registry, ds, e)
+        raise
+
+
+def _stage_and_submit_zarr(
+    ds: LeafDataset, registry: StatusRegistry, decon_psf: Path | None
+) -> Path | None:
+    """The part of `submit_zarr_deskew_ticket` that can fail for this dataset
+    alone: readiness, z step, staging, submit."""
+    # Before anything below creates staging dirs: a store still arriving, or one
+    # a transfer left without its pixel data, is skipped.
     for store in ds.channel_zarr_paths:
         reason = store_not_ready_reason(store)
         if reason:
@@ -1659,15 +1955,24 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     # Unconditional here, with no "has this pipeline run before" guard: unlike
     # the TIFF path's work_dir, `decon_stage/` is created by this pipeline and
     # nothing else ever writes there, so anything inside it is ours.
-    # Trade-off: this deletes good existing output before recomputing, so a
-    # re-run that then fails loses the old result. That is the same trade the
-    # `failed`-only version already made, now applied consistently.
-    _clean_stale_deskew_output(dsr_output_dir(data_dir, decon_psf))
-    if decon_psf:
-        # Deskew-only shares this directory now; a Decon/ here is a previous
-        # deconvolved result, not stale output of the run being submitted, so
-        # turning decon off must not delete it.
-        _clean_stale_deskew_output(data_dir / "Decon")
+    #
+    # Nothing is deleted yet. The output is set aside only once the ticket is
+    # admitted and removed only when the new ticket has succeeded
+    # (`_admitted_submit`, `cli._collect_ticket`), so a deferral (live lease,
+    # full queue), a failed submit or a failed job keeps the old result.
+    # Staging below never reads or writes these directories.
+    aside = _stale_output_dirs(data_dir, decon_psf)
+
+    # A ticket for this staging dir that a pass wrote and died before
+    # recording: its input frames are the ones staging would rewrite, so take
+    # it over now rather than re-stage under it (`_admitted_submit` checks
+    # again under the lock before it writes any ticket).
+    report = SubmitReport()
+    inflight = find_inflight_ticket(lanes.backfill_queue_dir(), data_dir)
+    if inflight is not None:
+        report.adopted = read_ticket_parameters(inflight) or {}
+        _record_submission(registry, ds, inflight, decon_psf, report)
+        return inflight
 
     mda_settings_file = ds.raw_dir / "MDA_settings.yaml"
     # Prefer the stores' own `z` coordinate array over the MDA_settings.yaml
@@ -1697,7 +2002,7 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     )
     if z_step_um is None:
         msg = (
-            "cannot determine z step: no 'z' coordinate array in any channel "
+            f"{Z_STEP_GUARD_PREFIX}: no 'z' coordinate array in any channel "
             f"store under {ds.raw_dir} and no MDA_settings.yaml. Deferring "
             "rather than deskewing at a guessed scale (set "
             "OPYM_ZARR_ALLOW_DEFAULT_Z_STEP=1 to override)."
@@ -1715,6 +2020,13 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         registry.set_signal_flag(ds.dataset_key, "blocked")
         registry.finish_stage(ds.dataset_key, "deskew", status="failed", error=msg)
         return None
+    # The guard no longer applies. If it is what failed this dataset's deskew
+    # last time, take its `blocked` flag off, or a later failure of another kind
+    # would read as "blocked" forever. 'unknown' is the neutral value (the real
+    # triage flag is set again by the next mip_encode).
+    last = registry.get_stage(ds.dataset_key, "deskew") or {}
+    if str(last.get("error_message") or "").startswith(Z_STEP_GUARD_PREFIX):
+        registry.set_signal_flag(ds.dataset_key, "unknown")
     log(f"{ds.dataset_key}: z step {z_step_um} um (from {z_step_source})")
 
     n_timepoints = dataset_timepoints(ds)
@@ -1744,6 +2056,8 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         channel_patterns = [p.name.removesuffix(".zarr") for p in ds.channel_zarr_paths]
 
     ticket_path = _admitted_submit(
+        aside=aside,
+        report=report,
         input_target=input_dir,
         z_step_um=z_step_um,
         deskew=True,
@@ -1756,15 +2070,7 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     )
     if ticket_path is None:
         return None
-    registry.set_decon_psf(ds.dataset_key, str(decon_psf) if decon_psf else None)
-    registry.set_decon_params(
-        ds.dataset_key, decon_params_fingerprint() if decon_psf else None
-    )
-    registry.start_stage(ds.dataset_key, "deskew", ticket_path=str(ticket_path))
-    # The MIPs on disk were made from the output this ticket replaces. A
-    # `done` row left behind made opym-dashboard report ~450 re-submitted
-    # datasets as finished, showing their old movies, for days.
-    registry.reset_stage(ds.dataset_key, "mip_encode")
+    _record_admitted_submission(registry, ds, ticket_path, decon_psf, report)
     return ticket_path
 
 

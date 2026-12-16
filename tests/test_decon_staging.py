@@ -1532,7 +1532,9 @@ def test_psf_map_ticket_is_accepted_by_the_real_submitter(tmp_path, monkeypatch)
     queue.mkdir()
     real = pipeline.submit_remote_deskew_job
     monkeypatch.setattr(
-        pipeline, "submit_remote_deskew_job", lambda **kw: real(queue_dir=queue, **kw)
+        pipeline,
+        "submit_remote_deskew_job",
+        lambda **kw: real(**{"queue_dir": queue, **kw}),
     )
     monkeypatch.setattr(pipeline, "_backfill_lane_closed", lambda ds: False)
     ds = _zarr_ds(

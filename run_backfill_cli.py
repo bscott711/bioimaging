@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from backfill.cli import DEFAULT_REGISTRY_PATH, run_backfill, watch_backfill
+from backfill.pipeline import resolve_decon_psf
 from opym.registry import StatusRegistry
 
 DEFAULT_ROOTS = [
@@ -196,6 +197,14 @@ def main():
         os.environ["OPYM_DECON_PSF"] = str(psf)
         print(f"[backfill] Deconvolution ENABLED with PSF {psf}")
         print("[backfill] Output -> DSR_decon/ (DSR_nodecon/ left untouched)")
+
+    if args.watch is None:
+        # One-shot: a missing PSF would make run_backfill skip every pass and
+        # return normally. Fail loudly instead (the watch service retries).
+        try:
+            resolve_decon_psf()
+        except FileNotFoundError as e:
+            parser.exit(2, f"[backfill] ERROR: {e}\n")
 
     # Same env-var rationale as --decon-psf above;
     # backfill.pipeline.reprocess_legacy_decon() reads it.

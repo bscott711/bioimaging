@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -270,15 +271,43 @@ def start_live_index_thread(
     own registry connection (sqlite connections aren't shared across threads)."""
 
     def loop() -> None:
-        index = LiveIndex(
-            StatusRegistry(registry_path), roots, decon_psf=decon_psf, mip_fps=mip_fps
-        )
-        while True:
-            try:
-                index.tick()
-            except Exception as e:  # noqa: BLE001 - the thread must outlive one bad tick
-                print(f"[live-index] tick failed: {e!r}")
-            time.sleep(LIVE_TICK_S)
+        index: LiveIndex | None = None
+        last_error = None
+        try:
+            while True:
+                try:
+                    if index is None:
+                        # Built here, not before the loop: a registry that cannot
+                        # be opened right now (migration lock, GPFS hiccup) is
+                        # retried after a sleep instead of ending this thread.
+                        index = LiveIndex(
+                            StatusRegistry(registry_path),
+                            roots,
+                            decon_psf=decon_psf,
+                            mip_fps=mip_fps,
+                        )
+                    index.tick()
+                    last_error = None
+                # the thread must outlive one bad tick
+                except Exception as e:  # noqa: BLE001
+                    # Traceback once per distinct error, one line while it repeats.
+                    detail = (
+                        f"\n{traceback.format_exc()}" if repr(e) != last_error else ""
+                    )
+                    last_error = repr(e)
+                    print(
+                        f"[live-index] {'tick' if index else 'start'} failed: "
+                        f"{e!r}{detail}",
+                        flush=True,
+                    )
+                time.sleep(LIVE_TICK_S)
+        except BaseException as e:
+            print(
+                f"[live-index] ERROR: the live index thread has stopped ({e!r}); "
+                "streamed sessions are no longer followed until the service restarts",
+                flush=True,
+            )
+            raise
 
     thread = threading.Thread(target=loop, name="live-index", daemon=True)
     thread.start()
