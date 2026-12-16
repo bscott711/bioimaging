@@ -11,7 +11,7 @@ only when the user says so. Other-repo ids (BF-, ING-, PROC-) are from the [opym
 |---|---|---|---|---|
 | 1 | Test safety (done 2026-11-06, except the opym `queue_dir` ask) | S | none | safe tests for 3 to 8 |
 | 2 | Units | S (deploy needs the user's go) | none | restarts that do not change the venv |
-| 3 | Never delete before admission; record errors | M | 1 | 4, 5 |
+| 3 | Never delete before admission; record errors (done 2026-12-16, PR #56; PL-11 reaper, PL-12 for TIFF and one-timepoint, PR-01 open) | M | 1 | 4, 5 |
 | 4 | Discovery and readiness | M | 1; opym ING-F2 for PL-08 | 5 |
 | 5 | Provenance | M (cross-repo) | 3; user decision | trustworthy `done` |
 | 6 | Products | M | 1 | none |
@@ -20,6 +20,7 @@ only when the user says so. Other-repo ids (BF-, ING-, PROC-) are from the [opym
 | 9 | Lint, type debt, dead code | S | none | none |
 
 Item 1 is done: bare `pytest` is safe from a worktree (never in the production checkout, never `uv run` there). The command is in [CLAUDE.md](../CLAUDE.md).
+Item 3 is done (PR #56): old output is set aside after admission and deleted only once the new ticket is accepted.
 
 ## 1. Test safety
 - Status: DONE 2026-11-06 (PR A), except the last bullet.
@@ -46,7 +47,26 @@ Item 1 is done: bare `pytest` is safe from a worktree (never in the production c
   dependency change needs an attended `uv sync`.
 
 ## 3. Never delete before admission; record errors
-- What: clean the old output only after admission and the new ticket succeed (or rename aside, delete later); take
+- Status: DONE 2026-12-16 (PR #56), except what is listed under "Not done".
+- What was done: `_admitted_submit` takes the admission lock first, then renames the old `Decon/` and `DSR_*` to
+  `<name>.superseded-<utc>-<pid>` (restored if the submit raises); the copies are deleted only when a collected ticket
+  that is the row's own is accepted as `done` (or a lost ticket's complete output passes the provenance check), and a
+  failed, lost or superseded ticket, a failed registry write or a collection error keeps them and names them in the
+  recorded error. A running ticket made with other settings is left alone. An in-flight ticket nobody recorded is
+  adopted, not duplicated. Staging and submit failures go to `finish_stage(failed)`; the z-step deferral stays out of
+  the give-up count. `done` is written before the reap and the export, each in its own `try`, with an export marker on
+  the `mip_encode` row. `_drain_resolved_tickets` and `_run_mip_encode_locked` isolate per-dataset errors; the live-index
+  thread heals itself.
+- Not done (deliberately):
+  - PL-11's reaper for given-up datasets (their staging is still never reaped): goes with item 7.
+  - PL-12 for TIFF and single-timepoint datasets (a lost ticket still reads `failed`; only a multi-timepoint zarr
+    dataset's complete output is collected): needs an expected-frame record, so it goes with item 5.
+  - PL-13 as the review's first alternative (recording `start_stage` before the ticket is visible): implemented as its
+    reconcile alternative, adoption of an unrecorded in-flight ticket for the same `dataDir`. Ticket writes were
+    already atomic in opym (`petakit.py`, PROC-F3), so no opym change was needed.
+  - PR-01: the export retry refuses to rebuild an OME-Zarr store that already exists (it records a failure for a
+    person); the export ledger and resumable TIFF removal stay in item 6.
+- What (the plan): clean the old output only after admission and the new ticket succeed (or rename aside, delete later); take
   the admission lock before cleaning; leave a running ticket with mismatched provenance alone, or cancel the queued
   one; write tickets atomically and record `start_stage` before they become visible; record staging and submit
   failures with `finish_stage(failed)` and keep deferrals out of the give-up count; reorder `mip_encode` done against
