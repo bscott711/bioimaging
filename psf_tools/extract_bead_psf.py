@@ -588,6 +588,38 @@ def export_bead_scores_csv(scores, csv_path):
             )
 
 
+def resolve_dz_psf(requested: float, source_path) -> float:
+    """The z-step to tag the PSF with: the bead stack's own step when it can
+    be read, else ``requested``.
+
+    ``dz_psf`` goes into the PSF's ImageJ ``spacing`` tag and decon resamples
+    the PSF by ``z_step / dz_psf``, so a wrong value gives a silently wrong PSF
+    (review PSF-07). The step is read from the AcqSettings.txt next to
+    ``source_path`` (the OME-TIFF the Load widget recorded in the layer
+    metadata). A mismatch with ``requested`` is warned about and the file's
+    value wins; with no readable step the typed value is used, as before.
+    """
+    from opym.metadata import ZStepUnknown, parse_z_step
+
+    if not source_path:
+        return float(requested)
+    try:
+        found = float(parse_z_step(Path(source_path), strict=True))
+    except ZStepUnknown:
+        return float(requested)
+    if abs(found - requested) > 1e-6:
+        msg = (
+            f"dz_psf={requested} um does not match the bead stack's z step "
+            f"({found} um, from AcqSettings.txt next to {source_path}); "
+            f"tagging the PSF with {found} um."
+        )
+        print(
+            f"WARNING: {msg}"
+        )  # a warning raised in a napari callback is easy to miss
+        warnings.warn(msg, stacklevel=2)
+    return found
+
+
 @magic_factory(
     call_button="Extract & Average PSF",
     radius_z={"min": 1, "max": 100},
@@ -634,7 +666,9 @@ def extract_average_psf(
     dz_psf is the z-step (in microns) the PSF bead stack was acquired at.
     It is saved into the output tiff's metadata (ImageJ 'spacing' tag) so
     downstream deconvolution can resample the PSF to match a given
-    dataset's actual z-step instead of silently assuming they match.
+    dataset's actual z-step instead of silently assuming they match. When the
+    loaded stack's AcqSettings.txt gives a z step, that step is used and a
+    mismatch with the typed value is warned about (`resolve_dz_psf`).
     """
     if image_layer is None or points_layer is None:
         print("Please provide both an Image and Points layer.")
@@ -650,6 +684,10 @@ def extract_average_psf(
     if data.ndim < 3:
         print("Image must be at least 3D (Z, Y, X).")
         return
+
+    dz_psf = resolve_dz_psf(
+        dz_psf, (getattr(image_layer, "metadata", None) or {}).get("path")
+    )
 
     scores = score_bead_crops(data, points, radius_z, radius_xy, normalize=normalize)
     if not scores:

@@ -8,20 +8,9 @@ the single canonical implementation both import from.
 
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 
-from psf_tools.analyze_channels import analyze_directory, parse_name_for_fluorophores
-
-
-@lru_cache(maxsize=None)
-def _analyze_directory_cached(base_dir: str) -> tuple[dict, ...]:
-    """`analyze_directory` scans every immediate sibling sub-experiment
-    folder under `base_dir` each call. A bulk backfill processes many leaf
-    datasets that share the same parent `base_dir`, so cache per-directory
-    to avoid re-scanning the same siblings once per leaf dataset.
-    """
-    return tuple(analyze_directory(base_dir))
+from psf_tools.analyze_channels import analyze_folder, parse_name_for_fluorophores
 
 
 def get_extraction_plan(target_path: Path) -> list[tuple[int, bool, str, int]]:
@@ -29,22 +18,17 @@ def get_extraction_plan(target_path: Path) -> list[tuple[int, bool, str, int]]:
     output_channel_index) tuples describing how to remap this dataset's raw
     dual-camera channels into per-excitation output channels.
 
-    `target_path` is the dataset's master `.ome.tif` file; the extraction
-    plan is looked up by matching `target_path.parent.name` against
-    `analyze_directory(target_path.parent.parent)`'s results -- this
-    2-levels-up convention matches the typical
-    `<experiment>/<sample>/<master>.ome.tif` layout. For atypical nesting
-    (e.g. a single-level `<sample>/<master>.ome.tif` dataset with no
-    separate experiment folder), `base_dir` ends up one level too high and
-    `analyze_directory` scans a wider tree than strictly needed -- still
-    correct, just less efficient. Not fixed here; a known, pre-existing
-    heuristic already relied on in production.
+    `target_path` is the dataset's master `.ome.tif` file; the plan comes
+    from `analyze_folder(target_path.parent)` (the sample folder), falling back
+    to the name of `target_path.parent.parent` (the experiment folder) when the
+    sample folder names no fluorophore. Only that one folder is scanned (its
+    AcqSettings.txt, a few levels down at most); sibling sample folders are not
+    touched. Nothing here is cached across calls except the parsed content of
+    an AcqSettings.txt keyed by (file, mtime), so a settings file that arrives
+    after a first lookup is seen on the next one.
     """
     base_dir = target_path.parent.parent
-    results = _analyze_directory_cached(str(base_dir))
-    folder_name = target_path.parent.name
-
-    match = next((r for r in results if r["Folder"] == folder_name), None)
+    match = analyze_folder(target_path.parent)
     if not match:
         return []
 

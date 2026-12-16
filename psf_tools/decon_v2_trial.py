@@ -31,6 +31,7 @@ import numpy as np
 import tifffile
 import zarr
 
+import opym
 from opym.decon_config import (
     DECON_DAMP_FACTOR,
     DECON_EDGE_EROSION,
@@ -133,7 +134,9 @@ SKEW_DEG = 60.0
 PAD_Z = (
     24  # >= half the decimated PSF support (17 planes bead; 33 planes large synthetic)
 )
-OPYM_DIR = Path(__file__).resolve().parents[2] / "opym_local" / "src" / "opym"
+OPYM_DIR = (
+    Path(opym.__file__).resolve().parent
+)  # the opym that is imported, wherever it lives (PSF-15: not a sibling checkout guess)
 
 # PetaKit's XR_decon_data_wrapper turns an empty `background` into 100 (XR_decon_data_wrapper.m:219), and the decon function then
 # clamps at 0. So `background=None` ALREADY subtracts the camera offset: production does, and so does every arm that leaves it None.
@@ -599,6 +602,16 @@ def gate(cell: str, variant_name: str = "prod") -> dict:
     return out
 
 
+def far_corner_median(dsr_yxz: np.ndarray, side: int = 40) -> float:
+    """Median of the (y, x) corner `[:side, :side]` over all z of a DSR TIFF.
+
+    PetaKit writes the TIFF as (y, x, z) (see `as_zyx`), so it is transposed to
+    (z, y, x) first; PSF-09: slicing it as-is took x < side and z < side over all y,
+    not a y-x corner.
+    """
+    return float(np.median(np.transpose(dsr_yxz, (2, 0, 1))[:, :side, :side]))
+
+
 def identity_check(cell: str) -> dict:
     """`prod_bg100_check` (explicit background=100) against `prod` (background None): PetaKit turns None into 100, so every voxel
     must be equal. Writes <cell>/identity_bg100.json with the far-field median of the production volume (0 = the offset is gone)."""
@@ -610,7 +623,7 @@ def identity_check(cell: str) -> dict:
         out[f"C{c}"] = {
             "identical": bool(np.array_equal(a, b)),
             "max_abs_diff": float(np.abs(a.astype(np.int64) - b).max()),
-            "prod_far_corner_median": float(np.median(a[:, :40, :40])),
+            "prod_far_corner_median": far_corner_median(a),
         }
     (cell_dir(cell) / "identity_bg100.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out))

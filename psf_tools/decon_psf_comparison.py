@@ -11,8 +11,12 @@ iterations -- decon happens before deskew, so results land in
 "<target_dir>/Decon_<label>", then "<target_dir>/Decon_<label>/DSR" once
 deskewed.
 
+One-off experiment script, not library code (review PSF-08): Decon_<label> folders are
+written inside --target-dir, and tickets go through the backfill admission lane
+(`psf_tools._sweep_common`). --dz-psf is the z-step the candidate PSFs were acquired at.
+
 Usage:
-  uv run python -m psf_tools.decon_psf_comparison \\
+  uv run python -m psf_tools.decon_psf_comparison --dz-psf 0.1 \\
       --target-dir /path/to/cell_MMStack_Pos0_test \\
       --psf old_master /path/to/Master_PSF_Final_Strict.tif \\
       --psf workstream1 /path/to/averaged_psf.tif \\
@@ -25,9 +29,10 @@ import sys
 import time
 from pathlib import Path
 
+from opym import lanes
 from opym.petakit import submit_remote_decon_job, submit_remote_deskew_job
 
-BASE_DIR = Path.home() / "petakit_jobs"
+from psf_tools._sweep_common import jobs_base, submit_admitted
 
 
 def _detect_channel_pattern(target_dir):
@@ -40,13 +45,16 @@ def _detect_channel_pattern(target_dir):
 
 
 def _wait_for_tickets(tickets, label):
+    # the real jobs dir (this used to watch ~/petakit_jobs, which does not exist: the
+    # wait never finished)
+    base_dir = jobs_base()
     start_time = time.time()
     while True:
         elapsed = int(time.time() - start_time)
         completed = sum(
-            1 for t, _ in tickets if (BASE_DIR / "completed" / t.name).exists()
+            1 for t, _ in tickets if (base_dir / "completed" / t.name).exists()
         )
-        failed = sum(1 for t, _ in tickets if (BASE_DIR / "failed" / t.name).exists())
+        failed = sum(1 for t, _ in tickets if (base_dir / "failed" / t.name).exists())
         sys.stdout.write(
             f"\r{label} elapsed: {elapsed}s | Completed: {completed}/{len(tickets)} "
             f"| Failed: {failed}/{len(tickets)}{' ' * 5}"
@@ -68,7 +76,8 @@ def run_comparison(
     rl_method="simplified",
     sheet_angle_deg=60.0,
     z_step_um=0.3,
-    dz_psf=0.1,
+    *,
+    dz_psf,
 ):
     """``psf_candidates``: dict of {label: psf_path}, e.g.
     {"old_master": ..., "workstream1": ..., "workstream2": ...}."""
@@ -79,7 +88,8 @@ def run_comparison(
     decon_tickets = []
     for label, psf_path in psf_candidates.items():
         result_dir = f"Decon_{label}"
-        ticket = submit_remote_decon_job(
+        ticket = submit_admitted(
+            submit_remote_decon_job,
             input_target=target_dir,
             psf_paths=Path(psf_path),
             iterations=iterations,
@@ -90,12 +100,14 @@ def run_comparison(
             rl_method=rl_method,
             z_step_um=z_step_um,
             dz_psf=dz_psf,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         decon_tickets.append((ticket, result_dir))
         time.sleep(0.005)  # guarantee unique ticket-file timestamps
 
     print(
-        f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: {list(psf_candidates)}"
+        f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: "
+        f"{list(psf_candidates)}"
     )
     if not _wait_for_tickets(decon_tickets, "Decon"):
         return
@@ -103,12 +115,14 @@ def run_comparison(
     deskew_tickets = []
     for ticket, result_dir in decon_tickets:
         decon_output_dir = target_dir / result_dir
-        deskew_ticket = submit_remote_deskew_job(
+        deskew_ticket = submit_admitted(
+            submit_remote_deskew_job,
             input_target=decon_output_dir,
             sheet_angle_deg=sheet_angle_deg,
             z_step_um=z_step_um,
             rotate=True,
             reverse=True,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         deskew_tickets.append((deskew_ticket, result_dir))
 
@@ -139,6 +153,12 @@ def _build_arg_parser():
     parser.add_argument("--rl-method", default="simplified")
     parser.add_argument("--sheet-angle-deg", type=float, default=60.0)
     parser.add_argument("--z-step-um", type=float, default=0.3)
+    parser.add_argument(
+        "--dz-psf",
+        type=float,
+        required=True,
+        help="z-step the candidate PSFs were acquired at, microns",
+    )
     return parser
 
 
@@ -152,6 +172,7 @@ def main(argv=None):
         rl_method=args.rl_method,
         sheet_angle_deg=args.sheet_angle_deg,
         z_step_um=args.z_step_um,
+        dz_psf=args.dz_psf,
     )
 
 

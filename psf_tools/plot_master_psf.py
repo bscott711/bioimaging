@@ -1,29 +1,52 @@
 #!/usr/bin/env python3
-import tifffile
-import numpy as np
-import matplotlib.pyplot as plt
+"""Plot the XY and YZ maximum-intensity projections of a master PSF TIFF to a PNG.
+
+Run:  python psf_tools/plot_master_psf.py --psf <psf.tif> [--out <psf.png>]
+With no --out the PNG is written next to the PSF, with the PSF's name and a .png suffix.
+"""
+
+import argparse
 from pathlib import Path
 
-master_path = Path(
-    "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/Master_PSF_Final_Strict.tif"
-)
-data = tifffile.imread(master_path)
 
-while data.ndim > 3:
-    data = data[0]
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--psf", required=True, type=Path, help="master PSF TIFF")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="output PNG (default: next to the PSF, same name, .png)",
+    )
+    args = parser.parse_args(argv)
 
-fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import tifffile
 
-axes[0].imshow(np.max(data, axis=0), cmap="magma")
-axes[0].set_title("Master PSF XY MIP")
-axes[0].axis("off")
+    data = tifffile.imread(args.psf)
 
-axes[1].imshow(np.max(data, axis=2), cmap="magma")
-axes[1].set_title("Master PSF YZ MIP (showing shear)")
-axes[1].axis("off")
+    while data.ndim > 3:
+        data = data[0]
 
-out_png = master_path.with_name("Master_PSF_Final_Strict.png")
-fig.savefig(out_png, bbox_inches="tight", dpi=150)
-plt.close(fig)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 5))
 
-print(f"Saved Master PSF visualization to {out_png}")
+    axes[0].imshow(np.max(data, axis=0), cmap="magma")
+    axes[0].set_title("Master PSF XY MIP")
+    axes[0].axis("off")
+
+    axes[1].imshow(np.max(data, axis=2), cmap="magma")
+    axes[1].set_title("Master PSF YZ MIP (showing shear)")
+    axes[1].axis("off")
+
+    out_png = args.out if args.out is not None else args.psf.with_suffix(".png")
+    fig.savefig(out_png, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+
+    print(f"Saved Master PSF visualization to {out_png}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Run the decon-v2 trial's `prod` control and the combined arm (N2V + haze floor + large synthetic PSF) on the segmentation cohort,
-membrane channel only, at the timepoint the masks were drawn on (+ optional neighbours for a stability check).
+"""Run the decon-v2 trial's `prod` control and the combined arm (N2V + haze floor +
+large synthetic PSF) on the segmentation cohort, membrane channel only, at the
+timepoint the masks were drawn on (+ optional neighbours for a stability check).
 
-  seglab dv2-cells                                                  # (CORE) writes $OPYM_SEG_ROOT/dv2_cohort/cells.json
-  DECON_V2_WORKSPACE=<ws> uv run python -m psf_tools.decon_v2_cohort run --cells 0902_cell_004,... [--ts-around 2] [--gpu 1]
+  seglab dv2-cells   # (CORE) writes $OPYM_SEG_ROOT/dv2_cohort/cells.json
+  DECON_V2_WORKSPACE=<ws> uv run python -m psf_tools.decon_v2_cohort run
+      --cells 0902_cell_004,... [--ts-around 2] [--gpu 1]
 
-Per cell, each step skipped when its output exists (rerun to resume): stage -> N2V (trained on that cell's own frames, up to 5
-timepoints spread through the series, T* among them) -> haze floor of the denoised volume (the corrected `*_bgv2` floor, see decon_haze_bg.py) -> `prod` and `n2v_synL_bgv2` through the
-out-of-band MATLAB driver -> gate (`prod` or `prod_cubic` must reproduce the STORED volume, r >= 0.9999; the one that does sets the combined arm's interpolation) -> shape check -> manifest.
-A cell that fails the gate or the shape check is reported and its volumes must not be used: the reviewed masks live on the stored
-geometry. Nothing touches `DSR_decon`, the production queue or the services. GPU work waits while an acquisition holds the live lease.
+Per cell, each step skipped when its output exists (rerun to resume): stage -> N2V
+(trained on that cell's own frames, up to 5 timepoints spread through the series, T*
+among them) -> haze floor of the denoised volume (the corrected `*_bgv2` floor, see
+decon_haze_bg.py) -> `prod` and `n2v_synL_bgv2` through the out-of-band MATLAB driver
+-> gate (`prod` or `prod_cubic` must reproduce the STORED volume, r >= 0.9999; the one
+that does sets the combined arm's interpolation) -> shape check -> manifest.
+A cell that fails the gate or the shape check is reported and its volumes must not be
+used: the reviewed masks live on the stored geometry. Nothing touches `DSR_decon`, the
+production queue or the services. GPU work waits while an acquisition holds the live
+lease.
 """
 
 from __future__ import annotations
@@ -36,7 +43,8 @@ CONTROLS = [
 ]  # which of them reproduces the stored volume says how it was resampled
 ARMS = [
     "n2v_synL_bgv2"
-]  # N2V + the CORRECTED haze floor (`*_bgv2`) + the large synthetic PSF; the old `n2v_synL_bg` used the mislabelled-axes floor
+]  # N2V + the CORRECTED haze floor (`*_bgv2`) + the large synthetic PSF; the old
+# `n2v_synL_bg` used the mislabelled-axes floor
 GATE_R = 0.9999
 
 
@@ -52,8 +60,22 @@ def wait_for_live_lane(poll_s: float = 15.0) -> None:
         time.sleep(poll_s)
 
 
+def has_all_staged(directory: Path, cell: str, channels, ts) -> bool:
+    """Every `<cell>_C<ch>_T<ttt>.tif` of the wanted channels and timepoints is in
+    ``directory``. Stage reuse used to test ``any(*.tif)``, so a larger ``--ts-around``
+    than an earlier run skipped staging and failed later on the missing files."""
+    return all(
+        (directory / f"{cell}_C{ch}_T{t:03d}.tif").is_file()
+        for ch in channels
+        for t in ts
+    )
+
+
 def train_timepoints(t_star: int, available: list[int], n: int = 5) -> list[int]:
-    """Up to ``n`` timepoints spread through the series, ``t_star`` among them (N2V learns the noise of this cell's own frames)."""
+    """Up to ``n`` timepoints spread through the series, ``t_star`` among them.
+
+    N2V learns the noise of this cell's own frames.
+    """
     if len(available) <= n:
         return sorted(available)
     pick = {available[int(round(i))] for i in np.linspace(0, len(available) - 1, n)}
@@ -134,10 +156,12 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
     )
     T.cell_dir(cid).mkdir(parents=True, exist_ok=True)
     wait_for_live_lane()
-    if not any(T.stage_dir(cid).glob("*.tif")):
+    if not has_all_staged(T.stage_dir(cid), cid, sp.channels, ts):
         T.stage_cell(cid)
     stage_n2v(cid, c, ts, gpu, T.cell_dir(cid) / "n2v_C0.log")
-    if not any(T.stage_dir(cid, T.floor_dir_name("stage_n2v")).glob("*.tif")):
+    if not has_all_staged(
+        T.stage_dir(cid, T.floor_dir_name("stage_n2v")), cid, (0,), ts
+    ):
         T.floor_stage(cid, "stage_n2v")
     wait_for_live_lane()
 
@@ -208,8 +232,15 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
         seconds=round(time.time() - t0),
     )
     (T.cell_dir(cid) / "cohort_result.json").write_text(json.dumps(res, indent=1))
+    gate_txt = (
+        "ok (" + res["matched_control"] + ", " + res["interp"] + ")"
+        if ok_gate
+        else "FAILED"
+    )
     print(
-        f"{cid}: gate {'ok (' + res['matched_control'] + ', ' + res['interp'] + ')' if ok_gate else 'FAILED'} (r {[round(v['pearson_r'], 6) for v in g.values()]}), shapes {'ok' if ok_shape else 'BAD'}, "
+        f"{cid}: gate {gate_txt}"
+        f" (r {[round(v['pearson_r'], 6) for v in g.values()]}), "
+        f"shapes {'ok' if ok_shape else 'BAD'}, "
         f"{res['seconds']} s",
         flush=True,
     )
@@ -224,7 +255,9 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--cohort",
         type=Path,
-        default=Path(os.environ.get("OPYM_SEG_ROOT", "")) / "dv2_cohort" / "cells.json",
+        default=None,
+        help="cells.json written by `seglab dv2-cells`; "
+        "default $OPYM_SEG_ROOT/dv2_cohort/cells.json",
     )
     ap.add_argument("--cells", required=True, help="comma-separated cohort ids")
     ap.add_argument(
@@ -235,6 +268,13 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--gpu", default="1")
     a = ap.parse_args(argv)
+    if a.cohort is None:
+        seg_root = os.environ.get("OPYM_SEG_ROOT", "").strip()
+        if not seg_root:
+            ap.error("--cohort not given and OPYM_SEG_ROOT is unset")
+        a.cohort = Path(seg_root) / "dv2_cohort" / "cells.json"
+    if not a.cohort.is_file():
+        ap.error(f"cohort table not found: {a.cohort}")
     table = json.loads(a.cohort.read_text())
     T.load_cohort(a.cohort)
     results = []

@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""One-off experiment (NOT library code, not imported by production or tests): deskew
+one timepoint of one cell at sheet angles 5..85 deg with a given PSF, one pipeline job
+per angle.
+
+Hard-wired to one dataset (below) and it writes its `AngleSweep_v2` output directory
+INSIDE that raw dataset folder, so it needs editing for any other use (review PSF-08).
+Tickets go through the backfill admission lane (`psf_tools._sweep_common`), never around
+a live run.
+
+  uv run python -m psf_tools.sweep_deskew_angles --psf <psf.tif>
+      --psf-dz-um <z-step of that PSF>
+
+The PSF is a required argument: this script used to default to the 20260622 PSF while
+production decon uses a newer one (OR-04). The PSF's own z-step is also required (a PSF
+file without a `spacing` tag cannot say it).
+"""
+
+import argparse
 import tifffile
 import zarr
 import time
@@ -10,15 +28,12 @@ from opym.petakit import submit_pipeline_job, wait_for_job
 from opym.roi_detect import auto_detect_rois
 from opym.utils import orient_zyx_for_dsr
 
+from psf_tools._sweep_common import submit_admitted
+from opym import lanes
+
 target_path = Path(
     "/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0.ome.tif"
 )
-psf_path = "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif"
-# This PSF file predates dz_psf metadata tagging (see psf_tools/extract_bead_psf.py)
-# and lives on shared scratch, so it's passed explicitly here rather than
-# read from the file. Bead stack was acquired at 0.1um/step (per its source
-# folder naming, e.g. ".../0p1micron/...").
-psf_dz_um = 0.1
 # _v2: the pipeline fix (dz_psf resampling, axis-order correction, GPU
 # concurrency lock) landed after the original AngleSweep/ results were
 # collected, so those are stale/pre-fix. Writing to a new directory rather
@@ -28,7 +43,7 @@ output_dir_base = Path(
 )
 
 
-def main():
+def main(psf_path, psf_dz_um):
     print(f"Reading target: {target_path}")
     store = tifffile.imread(str(target_path), aszarr=True)
     z = zarr.open(store, mode="r")
@@ -75,7 +90,8 @@ def main():
         output_file = output_dir_base / f"Angle_{angle}" / "DSR" / f"sweep_{angle}.zarr"
         output_file.parent.mkdir(parents=True, exist_ok=True)
 
-        job_path = submit_pipeline_job(
+        job_path = submit_admitted(
+            submit_pipeline_job,
             output_file=output_file,
             shm_path=shm_path,
             psf_paths=[psf_path],
@@ -83,7 +99,7 @@ def main():
             sheet_angle_deg=angle,
             dz_psf=psf_dz_um,
             save_zarr=True,
-            queue_dir=Path("/dev/shm/petakit_jobs/queue"),
+            queue_dir=lanes.backfill_queue_dir(),
         )
 
         ok = wait_for_job(job_path, poll_interval=2)
@@ -92,16 +108,32 @@ def main():
         else:
             failed.append(angle)
             print(
-                f"WARNING: angle {angle} FAILED -- check /dev/shm/petakit_jobs/failed/"
+                f"WARNING: angle {angle} FAILED -- check {lanes.jobs_dir() / 'failed'}/"
             )
 
     print(f"\nSweep complete: {len(succeeded)} succeeded, {len(failed)} failed.")
     if failed:
         print(
-            f"Failed angles (missing/stale output, do not trust these in compare_angles_napari.py): {failed}"
+            "Failed angles (missing/stale output, do not trust these in "
+            f"compare_angles_napari.py): {failed}"
         )
     print(f"Succeeded angles: {succeeded}")
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--psf", type=Path, required=True, help="PSF TIFF to deconvolve with"
+    )
+    ap.add_argument(
+        "--psf-dz-um",
+        type=float,
+        required=True,
+        help="z-step the PSF was acquired at, microns (the matching bead stack's step)",
+    )
+    a = ap.parse_args()
+    if not a.psf.is_file():
+        raise SystemExit(f"PSF not found: {a.psf}")
+    main(str(a.psf), a.psf_dz_um)
