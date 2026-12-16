@@ -65,7 +65,10 @@ def test_detection_lobe_streak_slope_follows_the_geometry_and_the_scan_step():
 def test_sheet_tail_puts_energy_far_from_focus():
     near = S.raw_psf(_base(), (81, 31, 21))
     tail = S.raw_psf(replace(_base(), tail_frac=0.3, tail_len_um=3.0), (81, 31, 21))
-    far = lambda p: float(p[:20].sum() + p[-20:].sum())
+
+    def far(p):
+        return float(p[:20].sum() + p[-20:].sum())
+
     assert far(tail) > 3 * far(near)
 
 

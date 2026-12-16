@@ -4,7 +4,6 @@ import io
 import os
 import shutil
 import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -19,14 +18,20 @@ os.environ["OPYM_BACKFILL_REGISTRY_PATH"] = os.path.join(
 )
 os.environ["PETAKIT_JOBS_DIR"] = os.path.join(_SESSION_TMP, "petakit_jobs")
 
-import backfill.cli  # noqa: E402  (must come after the environment is set)
 
-if not str(backfill.cli.DEFAULT_REGISTRY_PATH).startswith(_SESSION_TMP):
-    raise pytest.UsageError(
-        f"backfill.cli.DEFAULT_REGISTRY_PATH is {backfill.cli.DEFAULT_REGISTRY_PATH}, not under the "
-        f"test tmp dir {_SESSION_TMP}: backfill.cli was imported before tests/conftest.py ran "
-        "(a plugin, -p option, or another conftest). Refusing to run against a real registry."
-    )
+def _require_isolated_registry() -> None:
+    # Imported here, not at module level: the import must come after the environment is set.
+    import backfill.cli
+
+    if not str(backfill.cli.DEFAULT_REGISTRY_PATH).startswith(_SESSION_TMP):
+        raise pytest.UsageError(
+            f"backfill.cli.DEFAULT_REGISTRY_PATH is {backfill.cli.DEFAULT_REGISTRY_PATH}, not under the "
+            f"test tmp dir {_SESSION_TMP}: backfill.cli was imported before tests/conftest.py ran "
+            "(a plugin, -p option, or another conftest). Refusing to run against a real registry."
+        )
+
+
+_require_isolated_registry()
 
 # --- Production jobs dir guard -----------------------------------------------------
 # `opym.petakit` uses a constant `QUEUE_DIR = /dev/shm/petakit_jobs/queue` (also as a default
@@ -134,3 +139,58 @@ def _no_zarr_settle_window(monkeypatch):
     (an in-flight Globus copy reads back as zeros). Tests build stores a moment
     ago, so they turn the window off; the tests that exercise it set it back."""
     monkeypatch.setenv("OPYM_ZARR_SETTLE_SECONDS", "0")
+
+
+def _make_4d_store(path, data):
+    """Minimal stand-in for a pymmcore MDA store: pixels under `p0/`, with
+    the multiscales metadata `_read_ome_zarr_dataset_path` reads."""
+    import zarr
+
+    root = zarr.open(str(path), mode="w")
+    # `dimension_separator="/"` matches what the real pymmcore writer emits
+    # (verified against a live store's .zarray), which is what makes each
+    # timepoint a directory `p0/<t>/` -- the thing both this staging step and
+    # `build_zarr_pyramid_mirror` use to tell a WRITTEN timepoint from one the
+    # store merely declares. With `fill_value: 0`, an unwritten timepoint
+    # would otherwise read back as silent zeros.
+    arr = root.create_dataset(
+        "p0",
+        shape=data.shape,
+        chunks=(1, 1) + data.shape[2:],
+        dtype=data.dtype,
+        dimension_separator="/",
+    )
+    arr[:] = data
+    root.attrs["multiscales"] = [
+        {
+            "axes": [{"name": n} for n in "tzyx"],
+            "datasets": [
+                {
+                    "path": "p0",
+                    "coordinateTransformations": [
+                        {"type": "scale", "scale": [1, 1, 1, 1]}
+                    ],
+                }
+            ],
+        }
+    ]
+    return path
+
+
+@pytest.fixture
+def two_channel_store(tmp_path):
+    """2 channels x 3 timepoints, with 3 distinct spatial extents so a wrong
+    permutation cannot coincidentally pass."""
+    import numpy as np
+
+    nt, nz, ny_tilted, nx_coverslip = 3, 7, 5, 11
+    stores, volumes = [], {}
+    rng = np.random.default_rng(0)
+    for c in range(2):
+        data = rng.integers(
+            0, 4000, size=(nt, nz, ny_tilted, nx_coverslip), dtype=np.uint16
+        )
+        p = _make_4d_store(tmp_path / f"cell_001_ch{c}.ome.zarr", data)
+        stores.append(p)
+        volumes[c] = data
+    return tuple(stores), volumes, tmp_path

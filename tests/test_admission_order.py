@@ -19,7 +19,7 @@ import pytest
 from opym import lanes
 from opym.discovery import KIND_ZARR_PRECROPPED
 from opym.registry import StatusRegistry
-from test_decon_staging import _tiff_dataset, two_channel_store  # noqa: F401 (fixture)
+from test_decon_staging import _tiff_dataset
 from test_ticket_collection import CURRENT_PARAMS
 
 from backfill import cli, pipeline
@@ -74,7 +74,7 @@ def _fake_submit(env):
 
 
 @pytest.fixture
-def zarr_env(two_channel_store, monkeypatch):  # noqa: F811
+def zarr_env(two_channel_store, monkeypatch):
     """A `done` zarr dataset whose decon params changed, with its old output on disk."""
     stores, _volumes, tmp_path = two_channel_store
     psf = tmp_path / "psf.tif"
