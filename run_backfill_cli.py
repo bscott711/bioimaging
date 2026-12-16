@@ -14,9 +14,10 @@ import os
 import sys
 from pathlib import Path
 
+from opym.registry import StatusRegistry
+
 from backfill.cli import DEFAULT_REGISTRY_PATH, run_backfill, watch_backfill
 from backfill.pipeline import resolve_decon_psf
-from opym.registry import StatusRegistry
 
 DEFAULT_ROOTS = [
     Path("/mmfs1/scratch/jacks.local/microscopy"),

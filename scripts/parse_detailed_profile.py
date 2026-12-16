@@ -1,7 +1,7 @@
-import os
-import sys
-import re
 import glob
+import os
+import re
+import sys
 
 
 def parse_html_report(job_dir):
@@ -9,7 +9,7 @@ def parse_html_report(job_dir):
     if not os.path.exists(file0_path):
         return None
 
-    with open(file0_path, "r", encoding="utf-8") as f:
+    with open(file0_path, encoding="utf-8") as f:
         html = f.read()
 
     # Fix: Allow optional text like " (MEX-file)" between </a> and </td>
@@ -44,7 +44,7 @@ def parse_html_report(job_dir):
         if not os.path.exists(file_path):
             continue
 
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             f_html = f.read()
 
         line_pattern = re.compile(r"<tr>(.*?)</tr>", re.DOTALL)

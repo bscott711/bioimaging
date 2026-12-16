@@ -12,11 +12,10 @@ hard-coded.
 import argparse
 from pathlib import Path
 
-import tifffile
 import numpy as np
-from scipy.optimize import curve_fit
-
+import tifffile
 from opym.store import XY_PIXEL_SIZE_UM
+from scipy.optimize import curve_fit
 
 
 def gaussian_1d(x, a, x0, sigma, offset):

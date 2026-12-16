@@ -1,6 +1,14 @@
-import sqlite3, zarr, numpy as np, glob, os, json, collections, sys
-from pathlib import Path
+import collections
+import glob
+import json
+import os
+import sqlite3
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import zarr
 
 W = "/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill"
 reg = sqlite3.connect(f"file:{W}/registry.sqlite3?mode=ro", uri=True)

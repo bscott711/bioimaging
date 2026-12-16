@@ -1,6 +1,12 @@
 """Collect every number the lab notebook shows, straight from its source. Writes data.json."""
 
-import csv, collections, json, os, re, sqlite3, sys
+import collections
+import csv
+import json
+import os
+import re
+import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 

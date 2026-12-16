@@ -1,4 +1,8 @@
-import sqlite3, os, json, subprocess, sys
+import json
+import os
+import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 S = sys.argv[1]

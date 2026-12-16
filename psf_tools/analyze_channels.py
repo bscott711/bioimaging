@@ -104,7 +104,7 @@ def _load_acq_channels(path: str, mtime_ns: int) -> list:
     file was found). Raises on unreadable or non-JSON content; failures are not
     cached either (lru_cache stores returns only).
     """
-    with open(path, "r") as f:
+    with open(path) as f:
         return json.load(f).get("channels", [])
 
 

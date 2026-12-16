@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,10 +22,11 @@ import numpy as np
 import pytest
 import tifffile
 import zarr
-
 from opym.discovery import KIND_ZARR_PRECROPPED
 from opym.registry import StatusRegistry
 from opym.testing.stream import LOCK_NAME, MARKER_FORMAT, MARKER_NAME
+from opym.utils import orient_zyx_for_decon_tiff
+
 from backfill.pipeline import (
     build_decon_staging_dir,
     build_zarr_pyramid_mirror,
@@ -33,7 +34,6 @@ from backfill.pipeline import (
     dsr_output_dir,
     resolve_decon_psf,
 )
-from opym.utils import orient_zyx_for_decon_tiff
 
 
 def _make_4d_store(path: Path, data: np.ndarray) -> Path:
@@ -425,7 +425,7 @@ class _FakeRegistry(StatusRegistry):
             "status": status,
             "ticket_path": ticket_path,
             "output_path": output_path,
-            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": datetime.now(UTC).isoformat(),
             "error_message": error,
         }
 
@@ -1069,7 +1069,7 @@ def test_a_store_backfilled_before_its_deskew_is_left_alone(
     )
     _, _, tmp_path = two_channel_store
     _deskewed_with_current_settings(
-        registry, pipeline, tmp_path / "psf.tif", datetime.now(timezone.utc).isoformat()
+        registry, pipeline, tmp_path / "psf.tif", datetime.now(UTC).isoformat()
     )
     _mark_backfilled(ds.channel_zarr_paths[0], time.time() - 3600)
 

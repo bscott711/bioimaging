@@ -1,8 +1,9 @@
+from pathlib import Path
+
 import napari
+import numpy as np
 import tifffile
 import zarr
-import numpy as np
-from pathlib import Path
 from magicgui import magicgui
 from scipy.ndimage import center_of_mass
 
@@ -41,7 +42,7 @@ def overlay_angles(angle_1: float, angle_2: float, angle_3: float):
     files_3 = list(dir_3.glob("*.zarr"))
 
     if not files_1 or not files_2 or not files_3:
-        print(f"Error: Missing DSR data for one of the selected angles.")
+        print("Error: Missing DSR data for one of the selected angles.")
         return
 
     print(f"Loading Angle {angle_1}...")

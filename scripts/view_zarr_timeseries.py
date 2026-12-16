@@ -1,11 +1,11 @@
+import re
 import sys
-import zarr
+from collections import defaultdict
+from pathlib import Path
+
 import dask.array as da
 import napari
-from pathlib import Path
-import re
-from collections import defaultdict
-
+import zarr
 from opym.display import default_channel_color, napari_colormap_name
 
 

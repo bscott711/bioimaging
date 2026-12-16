@@ -1,8 +1,8 @@
-import zarr
-import tifffile
 import numpy as np
 import scipy.ndimage
 import skimage.measure
+import tifffile
+import zarr
 
 store = tifffile.imread(
     "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0_47.ome.tif",

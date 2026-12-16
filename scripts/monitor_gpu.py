@@ -1,8 +1,9 @@
 import subprocess
-import time
-import matplotlib.pyplot as plt
-from collections import deque
 import sys
+import time
+from collections import deque
+
+import matplotlib.pyplot as plt
 
 
 def get_gpu_metrics():

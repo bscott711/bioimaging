@@ -35,12 +35,11 @@ from pathlib import Path
 import numpy as np
 import tifffile
 import zarr
-
-from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step  # noqa: E402
-from opym.roi_detect import auto_detect_rois  # noqa: E402
-from opym.petakit import submit_pipeline_job, wait_for_job  # noqa: E402
-from opym.utils import orient_zyx_for_dsr  # noqa: E402
 from opym import lanes  # noqa: E402
+from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step  # noqa: E402
+from opym.petakit import submit_pipeline_job, wait_for_job  # noqa: E402
+from opym.roi_detect import auto_detect_rois  # noqa: E402
+from opym.utils import orient_zyx_for_dsr  # noqa: E402
 
 from psf_tools._sweep_common import submit_admitted  # noqa: E402
 

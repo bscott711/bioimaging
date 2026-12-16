@@ -1,18 +1,19 @@
 import csv
 import typing
+import warnings
 from pathlib import Path
-import numpy as np
+
+import dask.array as da
 import napari
+import numpy as np
+import numpy.fft as fft
+import tifffile
+import zarr
 from magicgui import magic_factory
 from scipy.ndimage import fourier_shift
 from scipy.stats import trim_mean
-import numpy.fft as fft
 from skimage.feature import blob_log
 from skimage.registration import phase_cross_correlation
-import tifffile
-import zarr
-import dask.array as da
-import warnings
 
 
 @magic_factory(call_button="Load OME-TIFF")
@@ -833,7 +834,7 @@ if __name__ == "__main__":
     viewer.window.add_dock_widget(detect_beads(), name="2. Detect Beads", area="right")
 
     # Save/Load widgets grouped together
-    from qtpy.QtWidgets import QWidget, QVBoxLayout
+    from qtpy.QtWidgets import QVBoxLayout, QWidget
 
     io_widget = QWidget()
     io_layout = QVBoxLayout()

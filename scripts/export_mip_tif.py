@@ -1,11 +1,12 @@
-import sys
-import zarr
-import dask.array as da
-import tifffile
-from pathlib import Path
 import re
+import sys
 from collections import defaultdict
+from pathlib import Path
+
+import dask.array as da
 import numpy as np
+import tifffile
+import zarr
 
 
 def main():

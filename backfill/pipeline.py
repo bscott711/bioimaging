@@ -25,41 +25,8 @@ from pathlib import Path
 
 import tifffile
 import zarr
-from opym.core import run_processing_job
-from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset, parse_zarr_group_prefix
-from opym.metadata import (
-    GUESSED_Z_STEP_UM,
-    parse_expected_timepoints,
-    parse_z_step,
-    resolve_zarr_z_step,
-    zarr_fallback_z_step,
-)
 from opym import lanes
-from opym.petakit import resolve_deskew_working_dir, submit_remote_deskew_job
-from opym.ome_zarr_writer import complete_timepoints, is_processed_store, read_progress
-from opym.stream.live import live_status_is_fresh, live_viewer_store, read_live_status
-from opym.registry import StatusRegistry, master_file_fingerprint
-from opym.stream import bfill
-from opym.store import mip_movies_dir
-from opym.stream.bfill import DEFAULT_SETTLE_S, LOCK_STALE_S
-from opym.roi_detect import (
-    EXPECTED_H,
-    EXPECTED_W,
-    auto_detect_rois,
-    compute_reference_projection,
-)
-from opym.utils import (
-    OutputFormat,
-    derive_paths,
-    resolve_output_base,
-    scan_channel_patterns,
-    write_decon_staged_tiff,
-)
-from psf_tools.extraction_plan import get_extraction_plan
-
-from backfill.log import log, log_once
-from backfill.mip_movie import encode_poster_image, normalize_for_video
-from backfill.tickets import find_inflight_ticket, read_ticket_parameters, ticket_lost
+from opym.core import run_processing_job
 
 # Decon + DSR settings live in opym.decon_config, shared with the live lane
 # (opym.stream.live) so both paths build identical tickets. The rationale for
@@ -77,7 +44,40 @@ from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing ca
     resolve_decon_psf,
     ticket_decon_fingerprint,
 )
+from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset, parse_zarr_group_prefix
+from opym.metadata import (
+    GUESSED_Z_STEP_UM,
+    parse_expected_timepoints,
+    parse_z_step,
+    resolve_zarr_z_step,
+    zarr_fallback_z_step,
+)
+from opym.ome_zarr_writer import complete_timepoints, is_processed_store, read_progress
+from opym.petakit import resolve_deskew_working_dir, submit_remote_deskew_job
 from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
+from opym.registry import StatusRegistry, master_file_fingerprint
+from opym.roi_detect import (
+    EXPECTED_H,
+    EXPECTED_W,
+    auto_detect_rois,
+    compute_reference_projection,
+)
+from opym.store import mip_movies_dir
+from opym.stream import bfill
+from opym.stream.bfill import DEFAULT_SETTLE_S, LOCK_STALE_S
+from opym.stream.live import live_status_is_fresh, live_viewer_store, read_live_status
+from opym.utils import (
+    OutputFormat,
+    derive_paths,
+    resolve_output_base,
+    scan_channel_patterns,
+    write_decon_staged_tiff,
+)
+
+from backfill.log import log, log_once
+from backfill.mip_movie import encode_poster_image, normalize_for_video
+from backfill.tickets import find_inflight_ticket, read_ticket_parameters, ticket_lost
+from psf_tools.extraction_plan import get_extraction_plan
 
 try:
     from opym.store import once_product

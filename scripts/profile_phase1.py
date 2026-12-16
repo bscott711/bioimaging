@@ -56,7 +56,6 @@ except ImportError as e:
 
 import numpy as np
 import zarr
-
 from opym.store import XY_PIXEL_SIZE_UM
 
 OPYM_LOCAL_DIR = Path(__file__).resolve().parents[2] / "opym_local"
@@ -78,7 +77,7 @@ PIPELINE_KWARGS = dict(
 )
 
 
-def _start_engine() -> "matlab.engine.MatlabEngine":
+def _start_engine() -> matlab.engine.MatlabEngine:
     eng = matlab.engine.start_matlab("-nodisplay")
     eng.gpuDevice(1, nargout=1)
     eng.addpath(str(OPYM_SRC_DIR), nargout=0)

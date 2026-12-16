@@ -1,7 +1,8 @@
 import time
+
+import numpy as np
 import tifffile
 import zarr
-import numpy as np
 
 path = "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0_47.ome.tif"
 store = tifffile.imread(path, aszarr=True)
