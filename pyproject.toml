@@ -54,10 +54,16 @@ norecursedirs = ["scripts", "scratch", "matlab_legacy", "data", ".venv"]
 [tool.ruff]
 target-version = "py312"
 line-length = 88
-extend-exclude = ["*.ipynb"]
+extend-exclude = [
+    "*.ipynb",
+    # vendored copy of a file from another repo; not ours to lint
+    ".github/scripts",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP"]
+# Line length is the formatter's job; E501 only fires on strings and comments it cannot wrap.
+ignore = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
