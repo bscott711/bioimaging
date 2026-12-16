@@ -52,7 +52,11 @@ def encode_zstack(vol: np.ndarray, vmin: float, vmax: float, out_path: Path) -> 
     frames = np.repeat(small[..., None], 3, axis=-1)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     iio.imwrite(
-        out_path, frames, fps=FPS, codec="libvpx-vp9", pixelformat="yuv420p",
+        out_path,
+        frames,
+        fps=FPS,
+        codec="libvpx-vp9",
+        pixelformat="yuv420p",
         output_params=VP9_PARAMS,
     )
 

@@ -10,7 +10,9 @@ from opym.petakit import submit_pipeline_job, wait_for_job
 from opym.roi_detect import auto_detect_rois
 from opym.utils import orient_zyx_for_dsr
 
-target_path = Path("/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0.ome.tif")
+target_path = Path(
+    "/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0.ome.tif"
+)
 psf_path = "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif"
 # This PSF file predates dz_psf metadata tagging (see psf_tools/extract_bead_psf.py)
 # and lives on shared scratch, so it's passed explicitly here rather than
@@ -21,23 +23,26 @@ psf_dz_um = 0.1
 # concurrency lock) landed after the original AngleSweep/ results were
 # collected, so those are stale/pre-fix. Writing to a new directory rather
 # than overwriting them.
-output_dir_base = Path("/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0/Decon/AngleSweep_v2")
+output_dir_base = Path(
+    "/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0/Decon/AngleSweep_v2"
+)
+
 
 def main():
     print(f"Reading target: {target_path}")
     store = tifffile.imread(str(target_path), aszarr=True)
-    z = zarr.open(store, mode='r')
-    
+    z = zarr.open(store, mode="r")
+
     z_step_um = parse_z_step(target_path, default_z_step=GUESSED_Z_STEP_UM)
-    
+
     top_roi, bot_roi = auto_detect_rois(z)
     roi = top_roi if top_roi else bot_roi
     if not roi:
         roi = (slice(None), slice(None))
-        
+
     t, c = 0, 0
     c_axis = 1 if z.shape[1] < z.shape[2] else 2
-    
+
     print(f"Extracting T={t}, C={c} with ROI={roi}...")
     if z.ndim == 5:
         if c_axis == 1:
@@ -47,8 +52,8 @@ def main():
     else:
         raise ValueError("Expected 5D data")
     cropped = orient_zyx_for_dsr(cropped)
-        
-    angles = range(5, 90, 5) # 5 to 85
+
+    angles = range(5, 90, 5)  # 5 to 85
 
     # Submitted sequentially (submit -> wait -> next) rather than all at once.
     # The server now enforces its own one-job-per-GPU lock, but doing it here
@@ -86,12 +91,17 @@ def main():
             succeeded.append(angle)
         else:
             failed.append(angle)
-            print(f"WARNING: angle {angle} FAILED -- check /dev/shm/petakit_jobs/failed/")
+            print(
+                f"WARNING: angle {angle} FAILED -- check /dev/shm/petakit_jobs/failed/"
+            )
 
     print(f"\nSweep complete: {len(succeeded)} succeeded, {len(failed)} failed.")
     if failed:
-        print(f"Failed angles (missing/stale output, do not trust these in compare_angles_napari.py): {failed}")
+        print(
+            f"Failed angles (missing/stale output, do not trust these in compare_angles_napari.py): {failed}"
+        )
     print(f"Succeeded angles: {succeeded}")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

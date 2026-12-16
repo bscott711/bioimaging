@@ -30,7 +30,13 @@ class Session:
         self.jobs = tmp_path / "jobs"
         for d in (self.dsr_dir, self.jobs):
             d.mkdir(parents=True)
-        w.create_processed_store(self.store, n_t=N_T, n_c=N_C, shape_zyx=SHAPE, channel_labels=["mNG_488nm", "mSc_561nm"])
+        w.create_processed_store(
+            self.store,
+            n_t=N_T,
+            n_c=N_C,
+            shape_zyx=SHAPE,
+            channel_labels=["mNG_488nm", "mSc_561nm"],
+        )
         self.done: list[int] = []
         self.sid = f"sid-{base}"
         (self.jobs / LIVE_LATEST_NAME).write_text(
@@ -58,7 +64,13 @@ class Session:
         for c in range(N_C):
             mip[t, c, 0] = rng.integers(100, 4000, size=SHAPE[1:], dtype=np.uint16)
         self.done.append(t)
-        w.write_progress(self.store, n_t=N_T, n_c=N_C, done=[[x, c] for x in self.done for c in range(N_C)], state="running")
+        w.write_progress(
+            self.store,
+            n_t=N_T,
+            n_c=N_C,
+            done=[[x, c] for x in self.done for c in range(N_C)],
+            state="running",
+        )
         self.status("running")
 
     def status(self, state, *, psf=None, updated_at=None, failed=()):
@@ -130,7 +142,9 @@ def test_complete_makes_movies_without_any_raw_data(setup):
     assert reg.is_stage_done(s.key, "deskew")
     assert reg.is_stage_done(s.key, "mip_encode")
     assert (_movies(s) / "Pak2_Stim_composite.webm").stat().st_size > 0
-    assert not (_movies(s) / LIVE_PREVIEW_NAME).exists()  # the movie's poster takes over
+    assert not (
+        _movies(s) / LIVE_PREVIEW_NAME
+    ).exists()  # the movie's poster takes over
     assert not any(s.leaf.parent.glob("*.ome.zarr"))  # nothing drained
     row = reg.get_dataset(s.key)
     assert (row["actual_timepoints"], row["expected_timepoints"]) == (N_T, N_T)
@@ -177,7 +191,9 @@ def test_a_stale_heartbeat_is_not_shown_as_acquiring(setup):
 def test_a_session_outside_the_scanned_roots_is_ignored(tmp_path, monkeypatch):
     s = Session(tmp_path, root_name="elsewhere")
     with StatusRegistry(tmp_path / "registry.sqlite3") as reg:
-        index = LiveIndex(reg, [tmp_path / "microscopy"], decon_psf=None, mip_fps=12.0, jobs=s.jobs)
+        index = LiveIndex(
+            reg, [tmp_path / "microscopy"], decon_psf=None, mip_fps=12.0, jobs=s.jobs
+        )
         index.tick()
         assert reg.get_dataset(s.key) is None
 
@@ -195,7 +211,9 @@ def test_a_short_session_replaced_in_live_latest_still_finishes(setup, tmp_path)
     assert reg.is_stage_done(s.key, "mip_encode")
 
 
-def test_a_finished_session_still_named_in_live_latest_is_not_picked_up_again(setup, capsys):
+def test_a_finished_session_still_named_in_live_latest_is_not_picked_up_again(
+    setup, capsys
+):
     s, reg, index = setup
     s.finish_timepoint(0)
     s.status("complete")
@@ -214,7 +232,9 @@ def test_a_session_that_got_nothing_is_not_left_marked_ok(setup, capsys):
     assert reg.get_dataset(s.key)["signal_flag"] == "ok"
     s.status("failed")
     status = json.loads((s.dsr_dir / LIVE_STATUS_NAME).read_text())
-    status["end"] = {"summary": "no data reached Argus -- stream stalled (0/4 timepoints arrived)"}
+    status["end"] = {
+        "summary": "no data reached Argus -- stream stalled (0/4 timepoints arrived)"
+    }
     (s.dsr_dir / LIVE_STATUS_NAME).write_text(json.dumps(status))
     index.tick()
     assert reg.get_dataset(s.key)["signal_flag"] == "unknown"

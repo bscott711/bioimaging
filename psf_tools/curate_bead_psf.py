@@ -43,15 +43,15 @@ DEFAULT_SCAN = Path(
     "0p1umBeads_3p8E5Beads/bead_PSF/bead_PSF_MMStack_Pos0.ome.tif"
 )
 DEFAULT_CAMERA = 0
-DEFAULT_ROI = (400, 900, 500, 1720)   # y0, y1, x0, x1 : cam0 upper bead strip
-DEFAULT_RZ, DEFAULT_RXY = 40, 15      # -> 81 x 31 x 31 crop, matches prior PSFs
+DEFAULT_ROI = (400, 900, 500, 1720)  # y0, y1, x0, x1 : cam0 upper bead strip
+DEFAULT_RZ, DEFAULT_RXY = 40, 15  # -> 81 x 31 x 31 crop, matches prior PSFs
 DEFAULT_DZ_UM = 0.1
 # Hint thresholds. These drive the *advisory* red/amber/green triage only - the
 # montage + your clicks are the source of truth. A sheared OPM PSF has a real
 # oblique tail, so off-core energy alone is NOT proof of a neighbor; we only flag
 # red on things that are unambiguous.
-SEC_FRAC_RED = 1.0    # crop center isn't even the brightest voxel -> neighbor
-BLOB_WARN = 4         # this many distinct bright blobs -> amber "look closer"
+SEC_FRAC_RED = 1.0  # crop center isn't even the brightest voxel -> neighbor
+BLOB_WARN = 4  # this many distinct bright blobs -> amber "look closer"
 DEFAULT_SAVE = Path(
     "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260707_curated_psf.tif"
 )
@@ -66,17 +66,18 @@ def load_bead_volume(path, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI):
     y0, y1, x0, x1 = roi
     store = tifffile.imread(str(path), aszarr=True)
     z = zarr.open(store, mode="r")
-    if z.ndim == 4:                      # (Z, C, Y, X)
+    if z.ndim == 4:  # (Z, C, Y, X)
         vol = np.asarray(z[:, camera, y0:y1, x0:x1])
-    elif z.ndim == 3:                    # (Z, Y, X) - single camera already
+    elif z.ndim == 3:  # (Z, Y, X) - single camera already
         vol = np.asarray(z[:, y0:y1, x0:x1])
     else:
         raise ValueError(f"Unexpected bead-scan ndim={z.ndim}, shape={z.shape}")
     return vol.astype(np.float32)
 
 
-def detect_candidates(vol, threshold=300.0, size=(7, 9, 9), rz=DEFAULT_RZ,
-                      require_full_axial=True):
+def detect_candidates(
+    vol, threshold=300.0, size=(7, 9, 9), rz=DEFAULT_RZ, require_full_axial=True
+):
     """Find bright local maxima (background-subtracted) as bead candidates.
 
     Returns an (N, 3) float array of ZYX centers sorted brightest-first. When
@@ -180,9 +181,16 @@ def isolation_report(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY):
         else:
             flag = "green"
         reports.append(
-            {"index": i, "point": pt, "nn_radii": nn, "sec_frac": sec,
-             "nblobs": nblobs, "fits": fits, "flag": flag,
-             "isolated": flag in ("green", "amber")}
+            {
+                "index": i,
+                "point": pt,
+                "nn_radii": nn,
+                "sec_frac": sec,
+                "nblobs": nblobs,
+                "fits": fits,
+                "flag": flag,
+                "isolated": flag in ("green", "amber"),
+            }
         )
     return reports
 
@@ -192,16 +200,17 @@ def _tile(crop, rz, rxy):
     contrast-normalized. Height = crop Y extent; the YZ panel is the wide one
     (full axial extent), where an axially-offset neighbor shows up."""
     sub = np.clip(crop.astype(float) - np.percentile(crop, 10), 0, None)
-    xy = sub.max(axis=0)          # (Y, X)
-    yz = sub.max(axis=2).T        # (Y, Z)
+    xy = sub.max(axis=0)  # (Y, X)
+    yz = sub.max(axis=2).T  # (Y, Z)
     xy = xy / (xy.max() + 1e-9)
     yz = yz / (yz.max() + 1e-9)
     gap = np.zeros((xy.shape[0], 2))
     return np.concatenate([xy, gap, yz], axis=1)
 
 
-def build_montage_rgb(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
-                      reports=None, ncols=6):
+def build_montage_rgb(
+    vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY, reports=None, ncols=6
+):
     """Render a review montage (one tile per bead) to an RGB uint8 array.
 
     Each tile is ``XY-MIP | YZ-MIP``. Frame color: green = no red flag, amber =
@@ -210,12 +219,17 @@ def build_montage_rgb(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
     secondary-peak fraction (f). Returned as an array so it drops straight into a
     napari RGB image layer (no interactive matplotlib backend needed)."""
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    frame = {"green": "#39d353", "amber": "#d29922", "red": "#f85149",
-             "orange": "#f0883e"}
+    frame = {
+        "green": "#39d353",
+        "amber": "#d29922",
+        "red": "#f85149",
+        "orange": "#f0883e",
+    }
     pts = np.asarray(points, float)
     n = len(pts)
     if n == 0:
@@ -224,8 +238,13 @@ def build_montage_rgb(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
         reports = isolation_report(vol, pts, rz, rxy)
 
     nrows = int(np.ceil(n / ncols))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(ncols * 1.9, nrows * 1.7),
-                             facecolor="#0e1116", squeeze=False)
+    fig, axes = plt.subplots(
+        nrows,
+        ncols,
+        figsize=(ncols * 1.9, nrows * 1.7),
+        facecolor="#0e1116",
+        squeeze=False,
+    )
     axes = axes.ravel()
     for k, ax in enumerate(axes):
         ax.set_xticks([])
@@ -238,13 +257,24 @@ def build_montage_rgb(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
         color = frame.get(rep["flag"], "#f0883e")
         crop = _extract_crop(vol, pts[k], rz, rxy)
         if crop is None:
-            ax.text(0.5, 0.5, f"#{k}\noff-edge", color=color, ha="center",
-                    va="center", fontsize=8, transform=ax.transAxes)
+            ax.text(
+                0.5,
+                0.5,
+                f"#{k}\noff-edge",
+                color=color,
+                ha="center",
+                va="center",
+                fontsize=8,
+                transform=ax.transAxes,
+            )
         else:
-            ax.imshow(_tile(crop, rz, rxy), cmap="magma", vmin=0, vmax=1,
-                      aspect="auto")
-            ax.set_title(f"#{k} n={rep['nblobs']} f={rep['sec_frac']:.2f}",
-                         color=color, fontsize=8, fontfamily="monospace")
+            ax.imshow(_tile(crop, rz, rxy), cmap="magma", vmin=0, vmax=1, aspect="auto")
+            ax.set_title(
+                f"#{k} n={rep['nblobs']} f={rep['sec_frac']:.2f}",
+                color=color,
+                fontsize=8,
+                fontfamily="monospace",
+            )
         for sp in ax.spines.values():
             sp.set_color(color)
             sp.set_linewidth(2.0)
@@ -256,10 +286,19 @@ def build_montage_rgb(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
     return rgb
 
 
-def average_curated(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
-                    combine="trimmed_mean", trim_fraction=0.1,
-                    bootstrap=True, apodize=True, rotate_90=True,
-                    inner_sigma=6.0, outer_sigma=9.0):
+def average_curated(
+    vol,
+    points,
+    rz=DEFAULT_RZ,
+    rxy=DEFAULT_RXY,
+    combine="trimmed_mean",
+    trim_fraction=0.1,
+    bootstrap=True,
+    apodize=True,
+    rotate_90=True,
+    inner_sigma=6.0,
+    outer_sigma=9.0,
+):
     """Average ONLY the given (hand-curated) bead points into a PSF. No quality
     gate is applied - the points *are* the curation. Reuses the exact centering,
     sub-pixel registration and tail apodization from ``extract_bead_psf`` so the
@@ -276,9 +315,9 @@ def average_curated(vol, points, rz=DEFAULT_RZ, rxy=DEFAULT_RXY,
         Z, Y, X = psf.shape
         center = (Z / 2 - 0.5, Y / 2 - 0.5, X / 2 - 0.5)
         cov = _windowed_covariance(psf, center, rz, rxy)
-        psf = psf * _soft_ellipsoid_mask(psf.shape, center, cov,
-                                         inner_sigma=inner_sigma,
-                                         outer_sigma=outer_sigma)
+        psf = psf * _soft_ellipsoid_mask(
+            psf.shape, center, cov, inner_sigma=inner_sigma, outer_sigma=outer_sigma
+        )
     if rotate_90:
         psf = np.rot90(psf, k=1, axes=(1, 2))
     return psf.astype(np.float32), scores
@@ -288,17 +327,27 @@ def save_psf(psf, save_path, dz_um=DEFAULT_DZ_UM):
     """Write the PSF as an ImageJ TIFF carrying the z-step in its 'spacing' tag
     (so downstream decon resamples it to each dataset's z-step)."""
     save_path = Path(save_path)
-    tifffile.imwrite(str(save_path), psf.astype(np.float32), imagej=True,
-                     metadata={"spacing": float(dz_um), "unit": "um"})
+    tifffile.imwrite(
+        str(save_path),
+        psf.astype(np.float32),
+        imagej=True,
+        metadata={"spacing": float(dz_um), "unit": "um"},
+    )
     return save_path
 
 
 # --------------------------------------------------------------------------- #
 # napari launcher                                                             #
 # --------------------------------------------------------------------------- #
-def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
-         rz=DEFAULT_RZ, rxy=DEFAULT_RXY, dz_um=DEFAULT_DZ_UM,
-         save_path=DEFAULT_SAVE):
+def main(
+    scan=DEFAULT_SCAN,
+    camera=DEFAULT_CAMERA,
+    roi=DEFAULT_ROI,
+    rz=DEFAULT_RZ,
+    rxy=DEFAULT_RXY,
+    dz_um=DEFAULT_DZ_UM,
+    save_path=DEFAULT_SAVE,
+):
     """Launch the interactive bead-curation viewer."""
     import napari
     from magicgui import magicgui
@@ -309,25 +358,36 @@ def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
 
     viewer = napari.Viewer(title=f"Bead PSF curation - {scan.name}")
     viewer.add_image(
-        vol, name="beads", colormap="magma",
-        contrast_limits=[float(np.percentile(vol, 1)),
-                         float(np.percentile(vol, 99.9))],
+        vol,
+        name="beads",
+        colormap="magma",
+        contrast_limits=[float(np.percentile(vol, 1)), float(np.percentile(vol, 99.9))],
     )
     cand = detect_candidates(vol, rz=rz)
     beads = viewer.add_points(
-        cand, name="Beads", ndim=3, size=(2 * rxy + 1), symbol="square",
-        face_color="transparent", border_color="#39d353", border_width=0.12,
+        cand,
+        name="Beads",
+        ndim=3,
+        size=(2 * rxy + 1),
+        symbol="square",
+        face_color="transparent",
+        border_color="#39d353",
+        border_width=0.12,
         out_of_slice_display=True,
     )
-    print(f"Auto-detected {len(cand)} candidates. Review, then curate by "
-          f"clicking (add/select-delete) on the Beads layer.")
+    print(
+        f"Auto-detected {len(cand)} candidates. Review, then curate by "
+        f"clicking (add/select-delete) on the Beads layer."
+    )
 
     def _recolor(reports):
         """Best-effort per-point border recolor by triage flag."""
-        cmap = {"green": [0.22, 0.83, 0.33, 1.0],
-                "amber": [0.82, 0.60, 0.13, 1.0],
-                "red": [0.97, 0.25, 0.28, 1.0],
-                "orange": [0.94, 0.53, 0.24, 1.0]}
+        cmap = {
+            "green": [0.22, 0.83, 0.33, 1.0],
+            "amber": [0.82, 0.60, 0.13, 1.0],
+            "red": [0.97, 0.25, 0.28, 1.0],
+            "orange": [0.94, 0.53, 0.24, 1.0],
+        }
         try:
             colors = [cmap.get(r["flag"], cmap["orange"]) for r in reports]
             if colors:
@@ -335,11 +395,13 @@ def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
         except Exception as exc:  # napari API drift shouldn't break the tool
             print(f"(point recolor skipped: {exc})")
 
-    @magicgui(call_button="Detect beads",
-              threshold={"min": 0.0, "max": 65535.0, "step": 25.0})
+    @magicgui(
+        call_button="Detect beads", threshold={"min": 0.0, "max": 65535.0, "step": 25.0}
+    )
     def redetect(threshold: float = 300.0, full_axial_only: bool = True):
-        pts = detect_candidates(vol, threshold=threshold, rz=rz,
-                                require_full_axial=full_axial_only)
+        pts = detect_candidates(
+            vol, threshold=threshold, rz=rz, require_full_axial=full_axial_only
+        )
         beads.data = pts
         beads.border_color = "#39d353"
         print(f"Detected {len(pts)} candidates at threshold {threshold:.0f}.")
@@ -352,17 +414,27 @@ def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
             return
         reports = isolation_report(vol, pts, rz, rxy)
         n_green = sum(r["flag"] == "green" for r in reports)
-        state = {"green": "clean", "amber": "look-closer", "red": "NEIGHBOR",
-                 "orange": "off-edge"}
-        print(f"\n{'#':>3} {'z':>4} {'y':>4} {'x':>4} {'nn_r':>6} {'sec_f':>6} "
-              f"{'nblob':>6}  flag")
+        state = {
+            "green": "clean",
+            "amber": "look-closer",
+            "red": "NEIGHBOR",
+            "orange": "off-edge",
+        }
+        print(
+            f"\n{'#':>3} {'z':>4} {'y':>4} {'x':>4} {'nn_r':>6} {'sec_f':>6} "
+            f"{'nblob':>6}  flag"
+        )
         for r in reports:
             z, y, x = np.round(r["point"]).astype(int)
-            print(f"{r['index']:>3} {z:>4} {y:>4} {x:>4} {r['nn_radii']:>6.2f} "
-                  f"{r['sec_frac']:>6.2f} {r['nblobs']:>6}  {state[r['flag']]}")
-        print(f"-> {n_green}/{len(reports)} clean (green). Red = neighbor in the "
-              f"box (delete these); amber = elevated blob count, verify visually "
-              f"in the montage before keeping.\n")
+            print(
+                f"{r['index']:>3} {z:>4} {y:>4} {x:>4} {r['nn_radii']:>6.2f} "
+                f"{r['sec_frac']:>6.2f} {r['nblobs']:>6}  {state[r['flag']]}"
+            )
+        print(
+            f"-> {n_green}/{len(reports)} clean (green). Red = neighbor in the "
+            f"box (delete these); amber = elevated blob count, verify visually "
+            f"in the montage before keeping.\n"
+        )
         _recolor(reports)
         rgb = build_montage_rgb(vol, pts, rz, rxy, reports=reports)
         if "Crop Review" in viewer.layers:
@@ -370,12 +442,19 @@ def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
         else:
             viewer.add_image(rgb, name="Crop Review", rgb=True)
 
-    @magicgui(call_button="Extract & Average PSF",
-              combine={"choices": ["trimmed_mean", "median", "mean"]},
-              save_path={"mode": "w"})
-    def extract(save_path: Path = Path(save_path), dz_um: float = dz_um,
-                combine: str = "trimmed_mean", bootstrap: bool = True,
-                apodize: bool = True, green_only: bool = False):
+    @magicgui(
+        call_button="Extract & Average PSF",
+        combine={"choices": ["trimmed_mean", "median", "mean"]},
+        save_path={"mode": "w"},
+    )
+    def extract(
+        save_path: Path = Path(save_path),
+        dz_um: float = dz_um,
+        combine: str = "trimmed_mean",
+        bootstrap: bool = True,
+        apodize: bool = True,
+        green_only: bool = False,
+    ):
         isolated_only = green_only
         pts = np.asarray(beads.data, float)
         if len(pts) == 0:
@@ -384,17 +463,22 @@ def main(scan=DEFAULT_SCAN, camera=DEFAULT_CAMERA, roi=DEFAULT_ROI,
         if isolated_only:
             reports = isolation_report(vol, pts, rz, rxy)
             pts = np.array([r["point"] for r in reports if r["flag"] == "green"])
-            print(f"green_only: keeping {len(pts)}/{len(reports)} beads "
-                  f"(convenience pre-filter; manual curation is preferred).")
+            print(
+                f"green_only: keeping {len(pts)}/{len(reports)} beads "
+                f"(convenience pre-filter; manual curation is preferred)."
+            )
             if len(pts) == 0:
                 print("No green beads - curate manually instead.")
                 return
-        psf, scores = average_curated(vol, pts, rz, rxy, combine=combine,
-                                      bootstrap=bootstrap, apodize=apodize)
+        psf, scores = average_curated(
+            vol, pts, rz, rxy, combine=combine, bootstrap=bootstrap, apodize=apodize
+        )
         print(f"Averaged {len(scores)} beads. Per-bead isolation/SNR:")
         for s in scores:
-            print(f"  #{s['index']:>2} iso={s['isolation']:.2f} "
-                  f"snr={s['snr']:.1f} sym={s['mirror_symmetry']:.2f}")
+            print(
+                f"  #{s['index']:>2} iso={s['isolation']:.2f} "
+                f"snr={s['snr']:.1f} sym={s['mirror_symmetry']:.2f}"
+            )
         out = save_psf(psf, save_path, dz_um)
         print(f"Saved PSF {psf.shape} -> {out}")
         if "Curated PSF" in viewer.layers:
@@ -416,12 +500,24 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Curate isolated beads for a PSF.")
     p.add_argument("--scan", default=str(DEFAULT_SCAN))
     p.add_argument("--camera", type=int, default=DEFAULT_CAMERA)
-    p.add_argument("--roi", type=int, nargs=4, default=list(DEFAULT_ROI),
-                   metavar=("Y0", "Y1", "X0", "X1"))
+    p.add_argument(
+        "--roi",
+        type=int,
+        nargs=4,
+        default=list(DEFAULT_ROI),
+        metavar=("Y0", "Y1", "X0", "X1"),
+    )
     p.add_argument("--rz", type=int, default=DEFAULT_RZ)
     p.add_argument("--rxy", type=int, default=DEFAULT_RXY)
     p.add_argument("--dz", type=float, default=DEFAULT_DZ_UM)
     p.add_argument("--save", default=str(DEFAULT_SAVE))
     a = p.parse_args()
-    main(scan=a.scan, camera=a.camera, roi=tuple(a.roi), rz=a.rz, rxy=a.rxy,
-         dz_um=a.dz, save_path=a.save)
+    main(
+        scan=a.scan,
+        camera=a.camera,
+        roi=tuple(a.roi),
+        rz=a.rz,
+        rxy=a.rxy,
+        dz_um=a.dz,
+        save_path=a.save,
+    )

@@ -64,7 +64,9 @@ def _raw_store(path: Path, data: np.ndarray, written_t: int) -> Path:
             "datasets": [
                 {
                     "path": "p0",
-                    "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}],
+                    "coordinateTransformations": [
+                        {"type": "scale", "scale": [1, 1, 1, 1]}
+                    ],
                 }
             ],
         }
@@ -137,11 +139,15 @@ def env(tmp_path, monkeypatch):
     _write_dsr_frames(dsr, 7)
     reg_path = tmp_path / "registry.sqlite3"
     registry = StatusRegistry(reg_path)
-    registry.register_dataset("k", root=str(ds.root), leaf_dir=str(leaf), master_file=str(ds.master_file))
+    registry.register_dataset(
+        "k", root=str(ds.root), leaf_dir=str(leaf), master_file=str(ds.master_file)
+    )
     registry.set_decon_psf("k", str(psf.resolve()))
     registry.set_decon_params("k", decon_params_fingerprint())
     registry.finish_stage("k", "deskew", status="done", output_path=str(dsr))
-    registry.finish_stage("k", "mip_encode", status="done", output_path=str(leaf / "mip_movies"))
+    registry.finish_stage(
+        "k", "mip_encode", status="done", output_path=str(leaf / "mip_movies")
+    )
 
     store = write_golden_once_store(live_viewer_store(leaf))
     marker = once_product(store)
@@ -155,12 +161,20 @@ def env(tmp_path, monkeypatch):
         "build_mip_movies_from_stacks",
         lambda stacks, *a, **k: movies.append("store"),
     )
-    monkeypatch.setattr(cli, "build_poster_from_frames", lambda *a, **k: movies.append("store"))
-    monkeypatch.setattr(cli, "build_mip_movies_for_dataset", lambda d, *a, **k: movies.append(Path(d)))
-    monkeypatch.setattr(cli, "find_mip_files", lambda d: {f"C{c}": list(range(N_T)) for c in range(N_C)})
+    monkeypatch.setattr(
+        cli, "build_poster_from_frames", lambda *a, **k: movies.append("store")
+    )
+    monkeypatch.setattr(
+        cli, "build_mip_movies_for_dataset", lambda d, *a, **k: movies.append(Path(d))
+    )
+    monkeypatch.setattr(
+        cli, "find_mip_files", lambda d: {f"C{c}": list(range(N_T)) for c in range(N_C)}
+    )
 
     def backfill_pass():
-        cli.run_backfill([ds.root], registry_path=reg_path, workers=1, wait_for_pending=False)
+        cli.run_backfill(
+            [ds.root], registry_path=reg_path, workers=1, wait_for_pending=False
+        )
 
     yield SimpleNamespace(
         tmp=tmp_path,
@@ -230,7 +244,9 @@ def test_a_backfill_pass_leaves_the_once_product(env):
 
 
 def test_a_mip_encode_retry_uses_the_once_product_and_leaves_it(env):
-    env.registry.finish_stage("k", "mip_encode", status="failed", error="earlier failure")
+    env.registry.finish_stage(
+        "k", "mip_encode", status="failed", error="earlier failure"
+    )
 
     env.backfill_pass()
 
@@ -252,7 +268,9 @@ def test_a_changed_psf_leaves_the_once_product(env, monkeypatch):
     assert _tree_hash(env.store) == env.before
     assert _queued_tickets() == []
     _assert_once_recorded(env)
-    assert pipeline.decon_provenance_matches(env.registry, "k", pipeline.resolve_decon_psf())
+    assert pipeline.decon_provenance_matches(
+        env.registry, "k", pipeline.resolve_decon_psf()
+    )
 
 
 def test_the_full_fingerprint_leaves_the_once_product(env, monkeypatch):
@@ -281,11 +299,15 @@ def test_a_released_once_product_is_not_current_any_more(env):
     """The marker decides, not the `once:` tag: once the store stops being a once
     product, the row falls back to the normal provenance check."""
     env.backfill_pass()
-    assert pipeline.decon_provenance_matches(env.registry, "k", pipeline.resolve_decon_psf())
+    assert pipeline.decon_provenance_matches(
+        env.registry, "k", pipeline.resolve_decon_psf()
+    )
 
     _drop_marker(env.store)
 
-    assert not pipeline.decon_provenance_matches(env.registry, "k", pipeline.resolve_decon_psf())
+    assert not pipeline.decon_provenance_matches(
+        env.registry, "k", pipeline.resolve_decon_psf()
+    )
 
 
 # --- negative controls: without the marker, the same passes export over it ---------
@@ -303,7 +325,9 @@ def _replaced(env) -> bool:
 
     if not env.store.exists():
         return True
-    return (read_progress(env.store) or {}).get("n_t") == N_T_RAW and _tree_hash(env.store) != env.before
+    return (read_progress(env.store) or {}).get("n_t") == N_T_RAW and _tree_hash(
+        env.store
+    ) != env.before
 
 
 @pytest.fixture
@@ -316,7 +340,9 @@ def unmarked(env):
 
 def test_control_a_mip_encode_retry_exports_over_an_unmarked_store(unmarked):
     env = unmarked
-    env.registry.finish_stage("k", "mip_encode", status="failed", error="earlier failure")
+    env.registry.finish_stage(
+        "k", "mip_encode", status="failed", error="earlier failure"
+    )
 
     env.backfill_pass()
 
@@ -325,7 +351,9 @@ def test_control_a_mip_encode_retry_exports_over_an_unmarked_store(unmarked):
 
 
 @pytest.mark.parametrize("change", ["psf", "full_fingerprint"])
-def test_control_a_resubmit_exports_over_an_unmarked_store(unmarked, monkeypatch, change):
+def test_control_a_resubmit_exports_over_an_unmarked_store(
+    unmarked, monkeypatch, change
+):
     env = unmarked
     if change == "psf":
         new_psf = env.tmp / "psf_new.tif"
@@ -396,13 +424,19 @@ def tiff_env(tmp_path, monkeypatch):
     _write_dsr_frames(dsr, 7)
     reg_path = tmp_path / "registry.sqlite3"
     registry = StatusRegistry(reg_path)
-    registry.register_dataset("k", root=str(ds.root), leaf_dir=str(leaf), master_file=str(master))
+    registry.register_dataset(
+        "k", root=str(ds.root), leaf_dir=str(leaf), master_file=str(master)
+    )
     for stage, out in (("roi_detect", None), ("crop_zarr", None), ("crop_tiff", work)):
-        registry.finish_stage("k", stage, status="done", output_path=str(out) if out else None)
+        registry.finish_stage(
+            "k", stage, status="done", output_path=str(out) if out else None
+        )
     registry.set_decon_psf("k", str(psf.resolve()))
     registry.set_decon_params("k", decon_params_fingerprint())
     registry.finish_stage("k", "deskew", status="done", output_path=str(dsr))
-    registry.finish_stage("k", "mip_encode", status="done", output_path=str(leaf / "mip_movies"))
+    registry.finish_stage(
+        "k", "mip_encode", status="done", output_path=str(leaf / "mip_movies")
+    )
 
     store = write_golden_once_store(live_viewer_store(leaf))
     marker = once_product(store)
@@ -411,12 +445,22 @@ def tiff_env(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "discover_leaf_datasets", lambda roots: [ds])
     monkeypatch.setattr(cli, "_new_pool", lambda n: ThreadPoolExecutor(max_workers=1))
     movies = []
-    monkeypatch.setattr(cli, "build_mip_movies_from_stacks", lambda stacks, *a, **k: movies.append("store"))
-    monkeypatch.setattr(cli, "build_poster_from_frames", lambda *a, **k: movies.append("store"))
-    monkeypatch.setattr(cli, "build_mip_movies_for_dataset", lambda d, *a, **k: movies.append(Path(d)))
+    monkeypatch.setattr(
+        cli,
+        "build_mip_movies_from_stacks",
+        lambda stacks, *a, **k: movies.append("store"),
+    )
+    monkeypatch.setattr(
+        cli, "build_poster_from_frames", lambda *a, **k: movies.append("store")
+    )
+    monkeypatch.setattr(
+        cli, "build_mip_movies_for_dataset", lambda d, *a, **k: movies.append(Path(d))
+    )
 
     def backfill_pass():
-        cli.run_backfill([ds.root], registry_path=reg_path, workers=1, wait_for_pending=False)
+        cli.run_backfill(
+            [ds.root], registry_path=reg_path, workers=1, wait_for_pending=False
+        )
 
     yield SimpleNamespace(
         tmp=tmp_path,
@@ -450,7 +494,9 @@ def _tiff_pass_twice(env) -> None:
 
 def _assert_tiff_untouched(env) -> None:
     assert _tree_hash(env.store) == env.before
-    assert _tree_hash(env.work) == env.dsr_before, "the legacy crop/Decon dir was cleaned"
+    assert _tree_hash(env.work) == env.dsr_before, (
+        "the legacy crop/Decon dir was cleaned"
+    )
     assert _queued_tickets() == [] and _completed_tickets() == []
     _assert_once_recorded(env)
 
@@ -470,7 +516,9 @@ def test_tiff_a_changed_psf_leaves_the_once_product(tiff_env, monkeypatch):
     _tiff_pass_twice(tiff_env)
 
     _assert_tiff_untouched(tiff_env)
-    assert pipeline.decon_provenance_matches(tiff_env.registry, "k", pipeline.resolve_decon_psf())
+    assert pipeline.decon_provenance_matches(
+        tiff_env.registry, "k", pipeline.resolve_decon_psf()
+    )
 
 
 def test_tiff_the_full_fingerprint_leaves_the_once_product(tiff_env, monkeypatch):
@@ -482,7 +530,9 @@ def test_tiff_the_full_fingerprint_leaves_the_once_product(tiff_env, monkeypatch
 
 
 def test_tiff_a_mip_encode_retry_uses_the_once_product(tiff_env):
-    tiff_env.registry.finish_stage("k", "mip_encode", status="failed", error="earlier failure")
+    tiff_env.registry.finish_stage(
+        "k", "mip_encode", status="failed", error="earlier failure"
+    )
 
     tiff_env.backfill_pass()
 
@@ -506,4 +556,6 @@ def test_tiff_control_an_unmarked_store_is_resubmitted(tiff_env, monkeypatch, ch
 
     assert len(_queued_tickets()) == 1, "the pass re-submitted the dataset"
     assert not env.dsr.exists(), "the re-submit cleaned the legacy Decon/ output"
-    assert not (env.registry.get_decon_params("k") or "").startswith(pipeline.ONCE_PARAMS_PREFIX)
+    assert not (env.registry.get_decon_params("k") or "").startswith(
+        pipeline.ONCE_PARAMS_PREFIX
+    )

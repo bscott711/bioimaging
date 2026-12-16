@@ -30,14 +30,18 @@ def _make_frames(d, *, channels=2, times=3, shape=(8, 12, 10), compression="lzw"
     for c in range(channels):
         for t in range(times):
             vol = (rng.random(shape) * 1000).astype(np.uint16)
-            tifffile.imwrite(d / f"Cell_001_C{c}_T{t:03d}.tif", vol, compression=compression)
+            tifffile.imwrite(
+                d / f"Cell_001_C{c}_T{t:03d}.tif", vol, compression=compression
+            )
     return d
 
 
 def test_parse_frames_ignores_mips(tmp_path):
     _make_frames(tmp_path, channels=2, times=2)
     # PetaKit5D drops MIPs beside the frames; they must not be mistaken for data.
-    tifffile.imwrite(tmp_path / "Cell_001_C0_T000_MIP_z.tif", np.zeros((4, 4), np.uint16))
+    tifffile.imwrite(
+        tmp_path / "Cell_001_C0_T000_MIP_z.tif", np.zeros((4, 4), np.uint16)
+    )
     frames = parse_dsr_frames(tmp_path)
     assert set(frames) == {(0, 0), (0, 1), (1, 0), (1, 1)}
 
@@ -81,7 +85,7 @@ def test_stamp_is_idempotent(tmp_path):
     _make_frames(tmp_path, channels=1, times=1)
     f = tmp_path / "Cell_001_C0_T000.tif"
     assert stamp_ome_tiff(f) is True
-    assert stamp_ome_tiff(f) is False       # already OME: no second rewrite
+    assert stamp_ome_tiff(f) is False  # already OME: no second rewrite
 
 
 def test_ome_zarr_axes_scale_and_pyramid(tmp_path):
@@ -89,7 +93,9 @@ def test_ome_zarr_axes_scale_and_pyramid(tmp_path):
     src = tmp_path / "dsr"
     src.mkdir()
     _make_frames(src, channels=2, times=3, shape=(8, 12, 10))
-    out = write_ome_zarr(src, tmp_path / "x.ome.zarr", channel_labels=["GFP 488", "mScarlet 561"])
+    out = write_ome_zarr(
+        src, tmp_path / "x.ome.zarr", channel_labels=["GFP 488", "mScarlet 561"]
+    )
 
     g = zarr.open_group(str(out), mode="r")
     ms = g.attrs["multiscales"][0]
@@ -99,10 +105,13 @@ def test_ome_zarr_axes_scale_and_pyramid(tmp_path):
     for lvl, dset in enumerate(ms["datasets"]):
         scale = dset["coordinateTransformations"][0]["scale"]
         assert scale[1] == 1.0
-        assert scale[2:] == [DSR_VOXEL_UM * 2 ** lvl] * 3
+        assert scale[2:] == [DSR_VOXEL_UM * 2**lvl] * 3
     assert g["0"].shape == (3, 2, 8, 12, 10)
     assert g["1"].shape[2:] == (4, 6, 5)
-    assert [c["label"] for c in g.attrs["omero"]["channels"]] == ["GFP 488", "mScarlet 561"]
+    assert [c["label"] for c in g.attrs["omero"]["channels"]] == [
+        "GFP 488",
+        "mScarlet 561",
+    ]
 
 
 def test_ome_zarr_round_trips_pixels(tmp_path):
@@ -128,29 +137,37 @@ def test_export_writes_everything(tmp_path):
     src.mkdir()
     _make_frames(src, channels=2, times=2, shape=(6, 8, 8))
     out = tmp_path / "viewer"
-    summary = export_for_viewers(src, out, name="Cell_001",
-                                 channel_labels=["GFP 488", "mScarlet 561"])
+    summary = export_for_viewers(
+        src, out, name="Cell_001", channel_labels=["GFP 488", "mScarlet 561"]
+    )
 
     assert summary["frames"] == 4 and summary["stamped"] == 4
     assert (out / "Cell_001_dsr.ome.zarr").is_dir()
     cxc = (out / "Cell_001_dsr.cxc").read_text()
     # One vseries per channel, or ChimeraX opens 100 separate models.
     assert cxc.count("vseries true") == 2
-    assert json.loads((out / "viewer_export.json").read_text())["voxel_um"] == DSR_VOXEL_UM
+    assert (
+        json.loads((out / "viewer_export.json").read_text())["voxel_um"] == DSR_VOXEL_UM
+    )
     # And no half-written temporaries left behind.
     assert not list(src.glob("*.tmp*")) and not list(out.glob("*.tmp"))
 
 
-def _make_single_timepoint(d, names=("NewDay_006_GFP_488.ome", "NewDay_006_mScarlet_561.ome"),
-                           shape=(6, 8, 8)):
+def _make_single_timepoint(
+    d, names=("NewDay_006_GFP_488.ome", "NewDay_006_mScarlet_561.ome"), shape=(6, 8, 8)
+):
     """A single-timepoint zarr dataset's DSR output: one frame per channel,
     named after its store, plus a MIP that must be ignored."""
     rng = np.random.default_rng(1)
     for n in names:
         # ome=False: tifffile would otherwise add OME-XML on its own for an
         # `.ome.tif` name, and PetaKit5D's writetiff never does.
-        tifffile.imwrite(d / f"{n}.tif", (rng.random(shape) * 1000).astype(np.uint16),
-                         compression="lzw", ome=False)
+        tifffile.imwrite(
+            d / f"{n}.tif",
+            (rng.random(shape) * 1000).astype(np.uint16),
+            compression="lzw",
+            ome=False,
+        )
     tifffile.imwrite(d / f"{names[0]}_MIP_z.tif", np.zeros((4, 4), np.uint16))
     return list(names)
 
@@ -161,7 +178,10 @@ def test_parse_frames_single_timepoint_by_store_name(tmp_path):
     names = _make_single_timepoint(tmp_path)
     assert parse_dsr_frames(tmp_path) == {}
     frames = parse_dsr_frames(tmp_path, names)
-    assert frames == {(0, 0): tmp_path / f"{names[0]}.tif", (1, 0): tmp_path / f"{names[1]}.tif"}
+    assert frames == {
+        (0, 0): tmp_path / f"{names[0]}.tif",
+        (1, 0): tmp_path / f"{names[1]}.tif",
+    }
 
 
 def test_export_single_timepoint_both(tmp_path):
@@ -170,8 +190,13 @@ def test_export_single_timepoint_both(tmp_path):
     src.mkdir()
     names = _make_single_timepoint(src)
     out = tmp_path / "viewer"
-    summary = export_for_viewers(src, out, name="NewDay_006", single_names=names,
-                                 channel_labels=["GFP 488", "mScarlet 561"])
+    summary = export_for_viewers(
+        src,
+        out,
+        name="NewDay_006",
+        single_names=names,
+        channel_labels=["GFP 488", "mScarlet 561"],
+    )
     assert summary["frames"] == 2 and summary["stamped"] == 2
     g = zarr.open_group(str(out / "NewDay_006_dsr.ome.zarr"), mode="r")
     assert g["0"].shape == (1, 2, 6, 8, 8)
@@ -192,8 +217,9 @@ def test_export_ome_zarr_only_replaces_tiffs_after_verifying(tmp_path, single):
         _make_frames(src, channels=2, times=2, shape=(6, 8, 8))
     originals = {k: tifffile.imread(p) for k, p in parse_dsr_frames(src, names).items()}
 
-    summary = export_for_viewers(src, tmp_path / "viewer", name="X",
-                                 single_names=names, output_format="ome-zarr")
+    summary = export_for_viewers(
+        src, tmp_path / "viewer", name="X", single_names=names, output_format="ome-zarr"
+    )
 
     assert summary["removed_tiffs"] == len(originals)
     assert parse_dsr_frames(src, names) == {}
@@ -227,7 +253,9 @@ def test_remove_frames_keeps_tiffs_on_mismatch(tmp_path):
     _make_frames(src, channels=1, times=2, shape=(6, 8, 8))
     out = write_ome_zarr(src, tmp_path / "x.ome.zarr", levels=1)
     frames = parse_dsr_frames(src)
-    tifffile.imwrite(frames[(0, 1)], np.ones((6, 8, 8), np.uint16))  # diverge after export
+    tifffile.imwrite(
+        frames[(0, 1)], np.ones((6, 8, 8), np.uint16)
+    )  # diverge after export
     with pytest.raises(RuntimeError, match="does not match"):
         remove_frames_verified(frames, out)
     assert frames[(0, 1)].is_file()
@@ -322,11 +350,19 @@ def _processed_store(tmp_path, frames_dir, n_t=3, n_c=2, shape=(8, 12, 10)):
     w.create_processed_store(store, n_t=n_t, n_c=n_c, shape_zyx=shape)
     for t in range(n_t):
         for c in range(n_c):
-            w.write_timepoint(store, t, c, tifffile.imread(frames_dir / f"Cell_001_C{c}_T{t:03d}.tif"))
+            w.write_timepoint(
+                store, t, c, tifffile.imread(frames_dir / f"Cell_001_C{c}_T{t:03d}.tif")
+            )
     old = time.time() - 60
     for f in frames_dir.glob("*.tif"):
         os.utime(f, (old, old))
-    w.write_progress(store, n_t=n_t, n_c=n_c, done=[[t, c] for t in range(n_t) for c in range(n_c)], state="complete")
+    w.write_progress(
+        store,
+        n_t=n_t,
+        n_c=n_c,
+        done=[[t, c] for t in range(n_t) for c in range(n_c)],
+        state="complete",
+    )
     return out_dir, store
 
 
@@ -373,13 +409,19 @@ def test_export_never_replaces_a_once_product(tmp_path, output_format):
 
     d = tmp_path / "dsr"
     d.mkdir()
-    _make_frames(d, channels=1, times=2)  # another (t, c) set and shape than the product
+    _make_frames(
+        d, channels=1, times=2
+    )  # another (t, c) set and shape than the product
     out_dir = tmp_path / "viewer"
     store = write_golden_once_store(out_dir / "Cell_002_dsr.ome.zarr")
     marker = (store / ONCE_MARKER).read_text()
 
-    summary = export_for_viewers(d, out_dir, name="Cell_002", output_format=output_format)
-    assert once_product(store) is not None and (store / ONCE_MARKER).read_text() == marker
+    summary = export_for_viewers(
+        d, out_dir, name="Cell_002", output_format=output_format
+    )
+    assert (
+        once_product(store) is not None and (store / ONCE_MARKER).read_text() == marker
+    )
     assert summary["ome_zarr_once_product"] == once_product(store)["route_version"]
     assert "times" not in summary and not summary.get("removed_tiffs")
     assert len(list(d.glob("*.tif"))) == 2
@@ -407,7 +449,9 @@ def _dataset_with_raw_times(tmp_path, with_times=True):
 def test_export_records_the_raw_stores_real_times(tmp_path):
     timeline = pytest.importorskip("opym.timeline")
     dsr, viewer = _dataset_with_raw_times(tmp_path)
-    summary = export_for_viewers(dsr, viewer, name="Cell_001", channel_labels=["GFP 488"])
+    summary = export_for_viewers(
+        dsr, viewer, name="Cell_001", channel_labels=["GFP 488"]
+    )
     zarr_out = viewer / "Cell_001_dsr.ome.zarr"
     assert summary["times"] == "3 real times, interval 7.5 s"
     rec = timeline.read_times(zarr_out)
@@ -422,6 +466,10 @@ def test_export_records_the_raw_stores_real_times(tmp_path):
 def test_export_says_so_when_the_raw_stores_have_no_times(tmp_path):
     pytest.importorskip("opym.timeline")
     dsr, viewer = _dataset_with_raw_times(tmp_path, with_times=False)
-    summary = export_for_viewers(dsr, viewer, name="Cell_001", channel_labels=["GFP 488"])
+    summary = export_for_viewers(
+        dsr, viewer, name="Cell_001", channel_labels=["GFP 488"]
+    )
     assert summary["times"] == "no real times in the raw stores"
-    assert (viewer / "Cell_001_dsr.ome.zarr").is_dir()  # the export itself is unaffected
+    assert (
+        viewer / "Cell_001_dsr.ome.zarr"
+    ).is_dir()  # the export itself is unaffected

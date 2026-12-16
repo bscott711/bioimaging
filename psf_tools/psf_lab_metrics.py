@@ -11,6 +11,7 @@ The lab view is ONE affine resample of the raw PSF (the inverse of the model's g
 to PetaKit's shear + rotate up to interpolation. FWHMs are line profiles through the global maximum
 with linearly interpolated half-max crossings (the same method as the T04 analysis of this run).
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -25,7 +26,9 @@ LAB_HALF_UM = (1.768, 5.1, 2.04)  # (z, y, x) half extents of the lab grid
 GATE_FWHM_REL = 0.07
 GATE_PEAK_RATIO_MIN = 0.85
 GATE_PEARSON_MIN = 0.97
-GATE_CORE_FRAC = 0.05  # Pearson r over voxels at or above this fraction of the measured peak
+GATE_CORE_FRAC = (
+    0.05  # Pearson r over voxels at or above this fraction of the measured peak
+)
 
 
 def lab_axes(half_um=LAB_HALF_UM, step=LAB_STEP_UM):
@@ -45,7 +48,13 @@ def to_lab(raw, dz_um, flip_u, xy_um=XY_UM, theta_deg=THETA_DEG, axes=None, orde
     iu = nu // 2 + s * Z / (xy_um * np.sin(th))
     ik = nk // 2 + (Y - Z / np.tan(th)) / dz_um
     iv = nv // 2 + X / xy_um
-    return ndi.map_coordinates(np.asarray(raw, np.float64), [ik, iu, iv], order=order, mode="constant", cval=0.0)
+    return ndi.map_coordinates(
+        np.asarray(raw, np.float64),
+        [ik, iu, iv],
+        order=order,
+        mode="constant",
+        cval=0.0,
+    )
 
 
 def fwhm_1d(profile, step):
@@ -82,32 +91,57 @@ def upright_angle_deg(raw, dz_um, flip_u, xy_um=XY_UM, theta_deg=THETA_DEG) -> f
     """Principal-axis angle of the lab (y, z) projection, measured from the y axis, in [0, 90]
     (the PSF's long axis is z, so an upright PSF is near 90; a wrongly handed one is far from it)."""
     lab = to_lab(raw, dz_um, flip_u, xy_um, theta_deg, order=1)
-    lab = np.where(lab >= 0.2 * lab.max(), lab, 0.0).sum(axis=2)  # (z, y) projection of the core only
+    lab = np.where(lab >= 0.2 * lab.max(), lab, 0.0).sum(
+        axis=2
+    )  # (z, y) projection of the core only
     zs, ys, _ = lab_axes()
     Z, Y = np.meshgrid(zs, ys, indexing="ij")
     w = lab / lab.sum()
     mz, my = (w * Z).sum(), (w * Y).sum()
-    cov = np.array([[(w * (Y - my) ** 2).sum(), (w * (Y - my) * (Z - mz)).sum()],
-                    [(w * (Y - my) * (Z - mz)).sum(), (w * (Z - mz) ** 2).sum()]])
+    cov = np.array(
+        [
+            [(w * (Y - my) ** 2).sum(), (w * (Y - my) * (Z - mz)).sum()],
+            [(w * (Y - my) * (Z - mz)).sum(), (w * (Z - mz) ** 2).sum()],
+        ]
+    )
     _, vecs = np.linalg.eigh(cov)
     vy, vz = vecs[:, 1]
     return float(np.degrees(np.arctan2(abs(vz), abs(vy))))
 
 
-def gate_metrics(model_raw, meas_raw, dz_um, flip_u, xy_um=XY_UM, theta_deg=THETA_DEG) -> dict:
+def gate_metrics(
+    model_raw, meas_raw, dz_um, flip_u, xy_um=XY_UM, theta_deg=THETA_DEG
+) -> dict:
     """D02 gate numbers of a model against the measured PSF, both raw (k, u, v), same shape, sum 1."""
     fm = lab_fwhm(model_raw, dz_um, flip_u, xy_um, theta_deg)
     fd = lab_fwhm(meas_raw, dz_um, flip_u, xy_um, theta_deg)
     sel = meas_raw >= GATE_CORE_FRAC * meas_raw.max()
-    r = float(np.corrcoef(model_raw[sel].astype(np.float64), meas_raw[sel].astype(np.float64))[0, 1])
+    r = float(
+        np.corrcoef(
+            model_raw[sel].astype(np.float64), meas_raw[sel].astype(np.float64)
+        )[0, 1]
+    )
     rel = {a: fm[a] / fd[a] - 1.0 for a in "zyx"}
     peak = float(model_raw.max() / meas_raw.max())
-    ok = (all(abs(v) <= GATE_FWHM_REL for v in rel.values()) and peak >= GATE_PEAK_RATIO_MIN and r >= GATE_PEARSON_MIN)
-    return {"fwhm_model_um": fm, "fwhm_measured_um": fd, "fwhm_rel_err": rel, "peak_ratio": peak,
-            "pearson_r_ge_0.05peak": r, "core_voxels": int(sel.sum()),
-            "thresholds": {"fwhm_rel": GATE_FWHM_REL, "peak_ratio_min": GATE_PEAK_RATIO_MIN,
-                           "pearson_min": GATE_PEARSON_MIN},
-            "passed": bool(ok)}
+    ok = (
+        all(abs(v) <= GATE_FWHM_REL for v in rel.values())
+        and peak >= GATE_PEAK_RATIO_MIN
+        and r >= GATE_PEARSON_MIN
+    )
+    return {
+        "fwhm_model_um": fm,
+        "fwhm_measured_um": fd,
+        "fwhm_rel_err": rel,
+        "peak_ratio": peak,
+        "pearson_r_ge_0.05peak": r,
+        "core_voxels": int(sel.sum()),
+        "thresholds": {
+            "fwhm_rel": GATE_FWHM_REL,
+            "peak_ratio_min": GATE_PEAK_RATIO_MIN,
+            "pearson_min": GATE_PEARSON_MIN,
+        },
+        "passed": bool(ok),
+    }
 
 
 def psf_gen_new_edge_row_loss(psf_file) -> dict:
@@ -123,8 +157,10 @@ def psf_gen_new_edge_row_loss(psf_file) -> dict:
     clamp) / (mass before)}. The measured 20260910 PSF: 0.268 / 0.103 (T01: "removes 27 % before the clamp")."""
     p = np.asarray(psf_file, np.float64)  # (k, rows, cols)
     rows = p.shape[1]
-    edge = np.concatenate([p[:, :10, :], p[:, rows - 10:, :]], axis=1)  # (k, 20, cols)
+    edge = np.concatenate([p[:, :10, :], p[:, rows - 10 :, :]], axis=1)  # (k, 20, cols)
     bg = edge.mean(axis=(0, 1))  # per column
     sub = p - bg[None, None, :]
-    return {"subtracted": float(1.0 - sub.sum() / p.sum()),
-            "lost": float(1.0 - np.clip(sub, 0.0, None).sum() / p.sum())}
+    return {
+        "subtracted": float(1.0 - sub.sum() / p.sum()),
+        "lost": float(1.0 - np.clip(sub, 0.0, None).sum() / p.sum()),
+    }

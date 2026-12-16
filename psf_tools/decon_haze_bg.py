@@ -31,35 +31,61 @@ import numpy as np
 from opym.store import XY_PIXEL_SIZE_UM
 from scipy import ndimage as ndi
 
-CAMERA_OFFSET = 100.0  # counts, exactly 100 on this camera (memory: project_decon_reenable)
+CAMERA_OFFSET = (
+    100.0  # counts, exactly 100 on this camera (memory: project_decon_reenable)
+)
 
 
 def _to_yxz(vol: np.ndarray, axes: str) -> tuple[np.ndarray, list[int]]:
     """View of ``vol`` as (y, x, z), and the permutation that undoes it."""
     if len(axes) != 3 or sorted(axes) != ["x", "y", "z"] or vol.ndim != 3:
-        raise ValueError(f"axes must be a permutation of 'xyz' matching a 3-D volume, got {axes!r} for ndim {vol.ndim}")
+        raise ValueError(
+            f"axes must be a permutation of 'xyz' matching a 3-D volume, got {axes!r} for ndim {vol.ndim}"
+        )
     order = [axes.index(a) for a in "yxz"]
     return np.transpose(vol, order), [int(i) for i in np.argsort(order)]
 
 
-def haze_floor(vol: np.ndarray, *, axes: str, xy_um: float = XY_PIXEL_SIZE_UM, dz_um: float = 0.5, open_um: float = 3.0,
-               smooth_um: float = 3.0, ds: int = 4) -> np.ndarray:
+def haze_floor(
+    vol: np.ndarray,
+    *,
+    axes: str,
+    xy_um: float = XY_PIXEL_SIZE_UM,
+    dz_um: float = 0.5,
+    open_um: float = 3.0,
+    smooth_um: float = 3.0,
+    ds: int = 4,
+) -> np.ndarray:
     """Smooth lower envelope of ``vol`` (same shape and axis order), float32, computed on a ``ds``-times coarser lateral grid.
     y, x are at ``xy_um``, z is the scan step ``dz_um`` (skewed space)."""
     v, undo = _to_yxz(vol, axes)
     v = v.astype(np.float32)
     ny, nx, nz = v.shape
     small = ndi.uniform_filter(v, size=(ds, ds, 1))[::ds, ::ds, :]
-    box = (max(int(round(open_um / (xy_um * ds))) | 1, 3), max(int(round(open_um / (xy_um * ds))) | 1, 3),
-           max(int(round(open_um / dz_um)) | 1, 3))
+    box = (
+        max(int(round(open_um / (xy_um * ds))) | 1, 3),
+        max(int(round(open_um / (xy_um * ds))) | 1, 3),
+        max(int(round(open_um / dz_um)) | 1, 3),
+    )
     env = ndi.maximum_filter(ndi.minimum_filter(small, size=box), size=box)
-    env = ndi.gaussian_filter(env, (smooth_um / (xy_um * ds), smooth_um / (xy_um * ds), smooth_um / dz_um))
+    env = ndi.gaussian_filter(
+        env, (smooth_um / (xy_um * ds), smooth_um / (xy_um * ds), smooth_um / dz_um)
+    )
     zoom = (ny / env.shape[0], nx / env.shape[1], 1.0)
-    floor = np.minimum(ndi.zoom(env, zoom, order=1)[:ny, :nx, :nz], v).astype(np.float32)
+    floor = np.minimum(ndi.zoom(env, zoom, order=1)[:ny, :nx, :nz], v).astype(
+        np.float32
+    )
     return np.ascontiguousarray(np.transpose(floor, undo))
 
 
-def subtract_haze(vol: np.ndarray, *, axes: str, gamma: float = 1.0, offset: float = CAMERA_OFFSET, **kw) -> np.ndarray:
+def subtract_haze(
+    vol: np.ndarray,
+    *,
+    axes: str,
+    gamma: float = 1.0,
+    offset: float = CAMERA_OFFSET,
+    **kw,
+) -> np.ndarray:
     """``vol`` minus ``gamma`` times the haze floor above the camera offset, as uint16; the offset itself is kept, so the
     result is never below ``offset``'s share of the input."""
     floor = np.clip(haze_floor(vol, axes=axes, **kw) - offset, 0, None)
@@ -67,8 +93,15 @@ def subtract_haze(vol: np.ndarray, *, axes: str, gamma: float = 1.0, offset: flo
     return np.clip(out, 0, np.iinfo(np.uint16).max).astype(np.uint16)
 
 
-def estimate_dark_map(vols: list[np.ndarray], *, axes: str = "zyx", offset: float = CAMERA_OFFSET, dark_below: float = 3.0,
-                      win: int = 9, min_count: int = 60) -> tuple[np.ndarray, np.ndarray]:
+def estimate_dark_map(
+    vols: list[np.ndarray],
+    *,
+    axes: str = "zyx",
+    offset: float = CAMERA_OFFSET,
+    dark_below: float = 3.0,
+    win: int = 9,
+    min_count: int = 60,
+) -> tuple[np.ndarray, np.ndarray]:
     """Per camera pixel (y, x), the mean deviation from ``offset`` over the voxels that are dark (local ``win`` x ``win``
     in-plane mean below ``offset + dark_below``), pooled over ``vols`` (volumes cropped to the same camera pixels).
     Returns ``(dark_map, count)``; pixels with fewer than ``min_count`` dark voxels get 0 (no correction, no information).
@@ -87,8 +120,14 @@ def estimate_dark_map(vols: list[np.ndarray], *, axes: str = "zyx", offset: floa
     return dmap, cnt.astype(np.int32)
 
 
-def subtract_bias(vol: np.ndarray, *, axes: str, offset: float = CAMERA_OFFSET, dark_map: np.ndarray | None = None,
-                  keep_offset: bool = False) -> np.ndarray:
+def subtract_bias(
+    vol: np.ndarray,
+    *,
+    axes: str,
+    offset: float = CAMERA_OFFSET,
+    dark_map: np.ndarray | None = None,
+    keep_offset: bool = False,
+) -> np.ndarray:
     """Camera bias out of ``vol``, in float32 and NOT clamped, so zero-mean noise stays zero-mean.
     ``dark_map`` is the per-camera-pixel (y, x) deviation from ``offset`` (see `estimate_dark_map`); with
     ``keep_offset`` only the pattern is removed and the constant offset stays (for stages that feed PetaKit, which
@@ -100,6 +139,8 @@ def subtract_bias(vol: np.ndarray, *, axes: str, offset: float = CAMERA_OFFSET, 
         d, undo = _to_yxz(np.zeros(vol.shape, np.float32), axes)
         ny, nx, _ = d.shape
         if dark_map.shape != (ny, nx):
-            raise ValueError(f"dark_map {dark_map.shape} does not match the volume's camera frame {(ny, nx)}")
+            raise ValueError(
+                f"dark_map {dark_map.shape} does not match the volume's camera frame {(ny, nx)}"
+            )
         out = out - np.transpose(np.broadcast_to(dark_map[:, :, None], d.shape), undo)
     return out

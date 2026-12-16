@@ -125,7 +125,9 @@ def _load_raw_volume(real_data: bool) -> np.ndarray:
     return np.load(raw_path)
 
 
-def run_once(eng, run_dir: Path, raw_volume: np.ndarray, tag: str, debug: bool) -> float:
+def run_once(
+    eng, run_dir: Path, raw_volume: np.ndarray, tag: str, debug: bool
+) -> float:
     shm_in = run_dir / "in.zarr"
     out_dir = run_dir / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -154,17 +156,36 @@ def run_once(eng, run_dir: Path, raw_volume: np.ndarray, tag: str, debug: bool) 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--runs", type=int, default=5, help="number of back-to-back runs on the same crop")
-    parser.add_argument("--real-data", action="store_true", help="use the real single-timepoint fixture instead of synthetic")
-    parser.add_argument("--debug", action="store_true", help="also dump MATLAB's built-in line-level profiler report per run")
-    parser.add_argument("--work-dir", type=Path, default=Path("/dev/shm/profile_phase1_scratch"))
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--runs",
+        type=int,
+        default=5,
+        help="number of back-to-back runs on the same crop",
+    )
+    parser.add_argument(
+        "--real-data",
+        action="store_true",
+        help="use the real single-timepoint fixture instead of synthetic",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="also dump MATLAB's built-in line-level profiler report per run",
+    )
+    parser.add_argument(
+        "--work-dir", type=Path, default=Path("/dev/shm/profile_phase1_scratch")
+    )
     args = parser.parse_args()
 
     raw_volume = _load_raw_volume(args.real_data)
     args.work_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Starting MATLAB engine (crop shape {raw_volume.shape}, DeconIter={PIPELINE_KWARGS['DeconIter']})...")
+    print(
+        f"Starting MATLAB engine (crop shape {raw_volume.shape}, DeconIter={PIPELINE_KWARGS['DeconIter']})..."
+    )
     eng = _start_engine()
 
     times = []
@@ -173,15 +194,21 @@ def main() -> None:
             tag = f"run{i}"
             elapsed = run_once(eng, args.work_dir, raw_volume, tag, args.debug)
             times.append(elapsed)
-            warm_note = " (cache should be warm from here on -- Phase 1.1)" if i == 1 else ""
+            warm_note = (
+                " (cache should be warm from here on -- Phase 1.1)" if i == 1 else ""
+            )
             print(f"  run {i}: {elapsed:.3f}s{warm_note}")
     finally:
         eng.quit()
 
     print()
-    print(f"n={len(times)}  min={min(times):.3f}s  max={max(times):.3f}s  mean={sum(times)/len(times):.3f}s")
+    print(
+        f"n={len(times)}  min={min(times):.3f}s  max={max(times):.3f}s  mean={sum(times) / len(times):.3f}s"
+    )
     if len(times) > 1:
-        print(f"first run: {times[0]:.3f}s  subsequent mean: {sum(times[1:])/len(times[1:]):.3f}s")
+        print(
+            f"first run: {times[0]:.3f}s  subsequent mean: {sum(times[1:]) / len(times[1:]):.3f}s"
+        )
 
 
 if __name__ == "__main__":

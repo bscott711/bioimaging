@@ -54,13 +54,25 @@ class FakeLane:
     def provenance(self):
         return {"runner": "test", "route_version": ROUTE}
 
-    def run(self, raw_stores, out_store, *, out_root, n_timepoints, gate, on_progress, provenance):
+    def run(
+        self,
+        raw_stores,
+        out_store,
+        *,
+        out_root,
+        n_timepoints,
+        gate,
+        on_progress,
+        provenance,
+    ):
         out = Path(out_store)
         assert out.parent == Path(out_root)
         n_c = len(raw_stores)
         self.calls.append({"out": out, "n_t": n_timepoints, "n_c": n_c})
         if not out.exists():
-            create_processed_store(out, n_t=n_timepoints, n_c=n_c, shape_zyx=PRODUCT_ZYX)
+            create_processed_store(
+                out, n_t=n_timepoints, n_c=n_c, shape_zyx=PRODUCT_ZYX
+            )
             marker = {
                 "created_by": ONCE_CREATED_BY,
                 "route_version": ROUTE,
@@ -78,12 +90,24 @@ class FakeLane:
             for c in range(n_c):
                 write_timepoint(out, t, c, np.full(PRODUCT_ZYX, 1 + t, np.uint16))
                 done.add((t, c))
-            write_progress(out, n_t=n_timepoints, n_c=n_c, done=sorted(list(d) for d in done), state="running")
+            write_progress(
+                out,
+                n_t=n_timepoints,
+                n_c=n_c,
+                done=sorted(list(d) for d in done),
+                state="running",
+            )
             self.written.append((out.name, t))
             on_progress(t)
             if self.after_t:
                 self.after_t(t)
-        write_progress(out, n_t=n_timepoints, n_c=n_c, done=sorted(list(d) for d in done), state="complete")
+        write_progress(
+            out,
+            n_t=n_timepoints,
+            n_c=n_c,
+            done=sorted(list(d) for d in done),
+            state="complete",
+        )
         return roll.LaneOutcome(complete=True)
 
 
@@ -132,7 +156,10 @@ class World:
             if label is None:
                 c.execute("DELETE FROM triage WHERE dataset_key = ?", (key,))
             else:
-                c.execute("INSERT OR REPLACE INTO triage VALUES (?, ?, 'now', 'human')", (key, label))
+                c.execute(
+                    "INSERT OR REPLACE INTO triage VALUES (?, ?, 'now', 'human')",
+                    (key, label),
+                )
 
     def add(
         self,
@@ -154,7 +181,11 @@ class World:
         for ch in channels:
             sp = raw_dir / f"{name}_{ch}.ome.zarr"
             arr = rawmirror.create_channel_store(
-                sp, num_timepoints=n_t, shape_zyx=RAW_ZYX, dtype="uint16", z_step_um=z_step
+                sp,
+                num_timepoints=n_t,
+                shape_zyx=RAW_ZYX,
+                dtype="uint16",
+                z_step_um=z_step,
             )
             for t in range(n_t) if written is None else written:
                 rawmirror.write_timepoint(arr, t, np.full(RAW_ZYX, 100 + t, np.uint16))
@@ -163,7 +194,9 @@ class World:
                 _backdate(sp)
         leaf = raw_dir / name
         key = str(leaf)
-        self.registry.register_dataset(key, root=str(self.root), leaf_dir=key, master_file=str(stores[0]))
+        self.registry.register_dataset(
+            key, root=str(self.root), leaf_dir=key, master_file=str(stores[0])
+        )
         if label:
             self.label(key, label)
         if old:
@@ -185,7 +218,9 @@ class World:
             write_progress(std, n_t=t_old, n_c=n_c, done=done, state="complete")
         elif kind == "legacy":  # multiscales at the root
             std.mkdir()
-            (std / ".zattrs").write_text(json.dumps({"multiscales": [{"datasets": [{"path": "0"}]}]}))
+            (std / ".zattrs").write_text(
+                json.dumps({"multiscales": [{"datasets": [{"path": "0"}]}]})
+            )
             (std / "0").mkdir()
             shape = [t_old, n_c, *PRODUCT_ZYX]
             (std / "0" / ".zarray").write_text(json.dumps({"shape": shape}))
@@ -193,9 +228,15 @@ class World:
         else:  # zarr v3: no .zattrs / .zarray to read T and C from
             std.mkdir()
             attrs = {"ome": {"multiscales": [{"datasets": [{"path": "0"}]}]}}
-            (std / "zarr.json").write_text(json.dumps({"zarr_format": 3, "node_type": "group", "attributes": attrs}))
+            (std / "zarr.json").write_text(
+                json.dumps(
+                    {"zarr_format": 3, "node_type": "group", "attributes": attrs}
+                )
+            )
             (std / "0").mkdir()
-            (std / "0" / "zarr.json").write_text(json.dumps({"zarr_format": 3, "shape": [t_old, n_c, *PRODUCT_ZYX]}))
+            (std / "0" / "zarr.json").write_text(
+                json.dumps({"zarr_format": 3, "shape": [t_old, n_c, *PRODUCT_ZYX]})
+            )
         return std
 
     @staticmethod
@@ -277,10 +318,18 @@ def test_scope_and_skip_reasons(world):
     tif_leaf.mkdir(parents=True)
     (tif_leaf / "Cell_003.ome.tif").write_bytes(b"")
     world.registry.register_dataset(
-        str(tif_leaf), root=str(world.root), leaf_dir=str(tif_leaf), master_file=str(tif_leaf / "Cell_003.ome.tif")
+        str(tif_leaf),
+        root=str(world.root),
+        leaf_dir=str(tif_leaf),
+        master_file=str(tif_leaf / "Cell_003.ome.tif"),
     )
     gone = str(world.root / "20261101_exp" / "Cell_004")
-    world.registry.register_dataset(gone, root=str(world.root), leaf_dir=gone, master_file=f"{gone}_mNG_488nm.ome.zarr")
+    world.registry.register_dataset(
+        gone,
+        root=str(world.root),
+        leaf_dir=gone,
+        master_file=f"{gone}_mNG_488nm.ome.zarr",
+    )
     nostep = world.add("Cell_005")
     for ch in CHANNELS:
         z = world.root / "20261101_exp" / f"Cell_005_{ch}.ome.zarr" / "z"
@@ -302,7 +351,10 @@ def test_scope_and_skip_reasons(world):
     assert got[gap].reason.startswith("gap inside the prefix")
     assert got[short].reason is None and got[short].short
     assert (got[short].n_t_used, got[short].n_t_declared) == (3, 5)
-    assert got[arriving].reason.startswith("waiting:") and "written" in got[arriving].reason
+    assert (
+        got[arriving].reason.startswith("waiting:")
+        and "written" in got[arriving].reason
+    )
     # ready ones first
     assert [c.reason is None for c in roll.scan(world.cfg())][:2] == [True, True]
 
@@ -346,8 +398,13 @@ def test_queue_order_and_label_reread(world):
     assert order == [keep_new, keep_old, later, unlabelled]
     assert _state(r, interrogate) == "skipped"
     assert r.ledger.get(interrogate)["reason"] == "delete"
-    assert not world.tmp(interrogate).exists() and once_product(world.std(interrogate)) is None
-    assert _state(r, keep_new) == "done" and once_product(world.std(keep_new)) is not None
+    assert (
+        not world.tmp(interrogate).exists()
+        and once_product(world.std(interrogate)) is None
+    )
+    assert (
+        _state(r, keep_new) == "done" and once_product(world.std(keep_new)) is not None
+    )
     assert r.ledger.get(keep_new)["label_at_pick"] == "keep"
 
 
@@ -373,12 +430,18 @@ def test_end_to_end_swap_mips_release_and_manifest(world):
     assert not (leaf / "viewer" / ".once").exists()
     assert world.mips == [(leaf, world.std(key))]
     assert json.loads(row["left_paths"]) == [str(dsr), str(cxc)]
-    assert (_tree(dsr) | {str(cxc): os.lstat(cxc).st_mtime_ns}) == left_before  # listed, never touched
+    assert (
+        _tree(dsr) | {str(cxc): os.lstat(cxc).st_mtime_ns}
+    ) == left_before  # listed, never touched
     kinds = [(e["kind"], e["src"], e["dst"]) for e in r.ledger.events(key)]
     std, prod, tmp = str(world.std(key)), str(world.prod(key)), str(world.tmp(key))
     assert ("rename", std, prod) in kinds and ("rename", tmp, std) in kinds
     assert kinds.index(("rename", std, prod)) < kinds.index(("rename", tmp, std))
-    assert next(e for e in r.ledger.events(key) if e["kind"] == "removed")["bytes"] == row["old_bytes"] > 0
+    assert (
+        next(e for e in r.ledger.events(key) if e["kind"] == "removed")["bytes"]
+        == row["old_bytes"]
+        > 0
+    )
     # the status file and command see it
     st = roll.write_status(r.ledger, r.cfg)
     assert st["counts"]["keep"]["done"] == 1 and st["route_versions"] == {ROUTE: 1}
@@ -403,9 +466,14 @@ def test_fewer_timepoints_than_the_old_product_is_never_swapped(world):
     assert row["state"] == "skipped" and row["reason"].startswith(roll.COVER_SKIP)
     assert "fewer timepoints than the old product (4 < 5)" in row["reason"]
     assert renames == []
-    assert once_product(world.std(key)) is None and read_progress(world.std(key))["n_t"] == 5
+    assert (
+        once_product(world.std(key)) is None
+        and read_progress(world.std(key))["n_t"] == 5
+    )
     assert not world.prod(key).exists()
-    assert once_product(world.tmp(key)) is not None  # left in place, listed in the ledger
+    assert (
+        once_product(world.tmp(key)) is not None
+    )  # left in place, listed in the ledger
     r.sync_scan()  # sticky: a rescan does not queue it again
     assert _state(r, key) == "skipped"
 
@@ -420,11 +488,15 @@ def test_existing_prod_name_is_never_overwritten_or_removed(world):
     row = r.ledger.get(key)
     assert row["state"] == "failed" and "already exists" in row["error"]
     assert (stray / "keep_me").read_text() == "x"  # disk alone never removes anything
-    assert once_product(world.std(key)) is None  # old product still at the standard name
+    assert (
+        once_product(world.std(key)) is None
+    )  # old product still at the standard name
 
 
 @pytest.mark.parametrize("old", ["processed", "legacy", "v3"])
-def test_a_product_with_fewer_channels_or_an_unreadable_old_one_is_never_swapped(world, old):
+def test_a_product_with_fewer_channels_or_an_unreadable_old_one_is_never_swapped(
+    world, old
+):
     """R1: one channel store left (or not grouped), so the once product has one channel;
     the old product has two (or its T and C cannot be read). Never swapped, never released."""
     key = world.add("Cell_001", channels=CHANNELS[:1], old=None)
@@ -436,7 +508,11 @@ def test_a_product_with_fewer_channels_or_an_unreadable_old_one_is_never_swapped
     r.work(until_idle=True)
     row = r.ledger.get(key)
     assert row["state"] == "skipped" and row["reason"].startswith(roll.COVER_SKIP)
-    want = "cannot be read" if old == "v3" else "fewer channels than the old product (1 < 2)"
+    want = (
+        "cannot be read"
+        if old == "v3"
+        else "fewer channels than the old product (1 < 2)"
+    )
     assert want in row["reason"]
     assert renames == [] and _tree(std) == before and not world.prod(key).exists()
     assert once_product(world.tmp(key)) is not None  # the temporary store is kept
@@ -444,7 +520,9 @@ def test_a_product_with_fewer_channels_or_an_unreadable_old_one_is_never_swapped
     assert _state(r, key) == "skipped"  # sticky
     r.retry(key)
     assert _state(r, key) == "queued"
-    r2 = world.runner(rename=lambda a, b: renames.append((a, b)))  # swaps on: the same answer
+    r2 = world.runner(
+        rename=lambda a, b: renames.append((a, b))
+    )  # swaps on: the same answer
     r2.work(until_idle=True)
     assert _state(r2, key) == "skipped" and renames == [] and _tree(std) == before
 
@@ -462,7 +540,10 @@ def test_the_old_product_is_checked_again_just_before_the_swap(world):
     r2 = world.runner(rename=lambda a, b: renames.append((a, b)))
     r2.work(until_idle=True)
     row = r2.ledger.get(key)
-    assert row["state"] == "skipped" and "fewer timepoints than the old product (3 < 4)" in row["reason"]
+    assert (
+        row["state"] == "skipped"
+        and "fewer timepoints than the old product (3 < 4)" in row["reason"]
+    )
     assert renames == [] and read_progress(world.std(key))["n_t"] == 4
 
 
@@ -478,7 +559,10 @@ def test_a_busy_dataset_is_not_swapped(world):
     r2.work(until_idle=True)
     row = r2.ledger.get(key)
     assert renames == [] and row["state"] == "written"
-    assert row["reason"] == "waiting: backfill stage running or pending" and row["defer_until"] > time.time()
+    assert (
+        row["reason"] == "waiting: backfill stage running or pending"
+        and row["defer_until"] > time.time()
+    )
     assert once_product(world.std(key)) is None
 
 
@@ -496,7 +580,9 @@ def test_verify_refuses_an_unrecorded_or_empty_volume(world, flaw):
             prog = read_progress(out)
             if flaw == "not_recorded":
                 done = [d for d in prog["done"] if tuple(d) != (1, 1)]
-                write_progress(out, n_t=prog["n_t"], n_c=prog["n_c"], done=done, state="complete")
+                write_progress(
+                    out, n_t=prog["n_t"], n_c=prog["n_c"], done=done, state="complete"
+                )
             else:
                 vol = out / DSR_SERIES / "0" / "1" / "1"
                 for d, _, fs in os.walk(vol):
@@ -509,7 +595,11 @@ def test_verify_refuses_an_unrecorded_or_empty_volume(world, flaw):
     r.work(until_idle=True)
     row = r.ledger.get(key)
     assert row["state"] == "failed" and renames == []
-    assert ("not recorded: [(1, 1)]" if flaw == "not_recorded" else "without chunks: [(1, 1)]") in row["error"]
+    assert (
+        "not recorded: [(1, 1)]"
+        if flaw == "not_recorded"
+        else "without chunks: [(1, 1)]"
+    ) in row["error"]
     assert once_product(world.std(key)) is None
 
 
@@ -531,7 +621,11 @@ def test_a_gap_the_lane_finds_is_a_sticky_skip(world):
     r.work(until_idle=True)
     row = r.ledger.get(key)
     assert len(lane.calls) == 1
-    assert row["state"] == "skipped" and row["reason"].startswith(roll.LANE_SKIP) and "[2]" in row["reason"]
+    assert (
+        row["state"] == "skipped"
+        and row["reason"].startswith(roll.LANE_SKIP)
+        and "[2]" in row["reason"]
+    )
     r.sync_scan()
     assert _state(r, key) == "skipped"
     r.retry(key)
@@ -552,8 +646,14 @@ def test_the_swap_is_read_back_before_anything_follows(world):
     r = _start(world, rename=rename)
     r.work(until_idle=True)
     row = r.ledger.get(key)
-    assert row["state"] == "failed" and row["failed_state"] == "swapping" and "read back" in row["error"]
-    assert world.mips == [] and "swapped" not in [e["kind"] for e in r.ledger.events(key)]
+    assert (
+        row["state"] == "failed"
+        and row["failed_state"] == "swapping"
+        and "read back" in row["error"]
+    )
+    assert world.mips == [] and "swapped" not in [
+        e["kind"] for e in r.ledger.events(key)
+    ]
     assert world.prod(key).is_dir() and read_progress(world.prod(key))["n_t"] == 3
 
 
@@ -579,7 +679,12 @@ def test_stop_and_restart_mid_dataset(world):
     r2 = _start(world, lane2)
     r2.work(until_idle=True)
     assert _state(r2, key) == "done"
-    assert [t for _, t in lane1.written + lane2.written] == [0, 1, 2, 3]  # each timepoint once
+    assert [t for _, t in lane1.written + lane2.written] == [
+        0,
+        1,
+        2,
+        3,
+    ]  # each timepoint once
 
 
 def test_resume_after_a_commit_change_passes_the_new_provenance_and_records_it(world):
@@ -607,7 +712,9 @@ def test_resume_after_a_commit_change_passes_the_new_provenance_and_records_it(w
     r1 = _start(world, lane1)
     r1.work(until_idle=True)
     assert _state(r1, key) == "queued"
-    assert not [e for e in r1.ledger.events(key) if e["kind"] == "provenance-resume"]  # a fresh start
+    assert not [
+        e for e in r1.ledger.events(key) if e["kind"] == "provenance-resume"
+    ]  # a fresh start
 
     lane2 = Committed("bbb")  # a deploy that changed only commits
     r2 = _start(world, lane2)
@@ -617,7 +724,12 @@ def test_resume_after_a_commit_change_passes_the_new_provenance_and_records_it(w
     assert json.loads(r2.ledger.get(key)["provenance"])["opym_commit"] == "bbb"
     (ev,) = [e for e in r2.ledger.events(key) if e["kind"] == "provenance-resume"]
     assert ev["note"] == "opym_commit: aaa -> bbb" and ev["src"] == str(world.tmp(key))
-    assert [t for _, t in lane1.written + lane2.written] == [0, 1, 2, 3]  # finished, not redone
+    assert [t for _, t in lane1.written + lane2.written] == [
+        0,
+        1,
+        2,
+        3,
+    ]  # finished, not redone
 
 
 def test_kill_mid_dataset_then_reconcile(world):
@@ -671,7 +783,11 @@ def test_crash_at_each_point_of_the_swap_then_reconcile(world, crash_after):
         r1.work(until_idle=True)
     assert _state(r1, key) == "swapping"
     if crash_after == 1:
-        assert not world.std(key).exists() and world.prod(key).exists() and world.tmp(key).exists()
+        assert (
+            not world.std(key).exists()
+            and world.prod(key).exists()
+            and world.tmp(key).exists()
+        )
 
     r2 = _start(world)
     expected = {0: "written", 1: "swapped", 2: "swapped"}[crash_after]
@@ -679,7 +795,10 @@ def test_crash_at_each_point_of_the_swap_then_reconcile(world, crash_after):
     r2.work(until_idle=True)
     row = r2.ledger.get(key)
     assert row["state"] == "done"
-    assert once_product(world.std(key)) is not None and roll.marker_sha1(world.std(key)) == row["marker_sha1"]
+    assert (
+        once_product(world.std(key)) is not None
+        and roll.marker_sha1(world.std(key)) == row["marker_sha1"]
+    )
     assert not world.prod(key).exists() and not world.tmp(key).exists()
 
 
@@ -749,7 +868,9 @@ def test_two_workers_stopped_mid_dataset_both_resume(world):
     """FU15: SIGTERM (the stop event) with two workers each mid-dataset: both exit
     cleanly, the ledger resumes both, every timepoint is written exactly once and no
     product is lost."""
-    keys = [world.add(f"Cell_{i:03d}", date=f"202611{i:02d}", n_t=3) for i in range(1, 5)]
+    keys = [
+        world.add(f"Cell_{i:03d}", date=f"202611{i:02d}", n_t=3) for i in range(1, 5)
+    ]
     _start(world)
     runners: list[roll.Runner] = []
 
@@ -776,7 +897,9 @@ def test_two_workers_stopped_mid_dataset_both_resume(world):
     assert not errors and not any(t.is_alive() for t in threads)  # both exited cleanly
     led = runners[0].ledger
     in_flight = [k for k in keys if led.get(k)["progress_t"] == 1]
-    assert len(in_flight) == 2 and all(led.get(k)["state"] == "queued" for k in in_flight)
+    assert len(in_flight) == 2 and all(
+        led.get(k)["state"] == "queued" for k in in_flight
+    )
     assert {w["state"] for w in led.query("SELECT state FROM workers")} == {"stopped"}
     for k in keys:  # nothing swapped or removed yet: every old product where it was
         assert read_progress(world.std(k))["n_t"] == 3 and not world.prod(k).exists()
@@ -784,16 +907,24 @@ def test_two_workers_stopped_mid_dataset_both_resume(world):
     lanes2 = [FakeLane(), FakeLane()]
     _start(world)
     runners2 = [world.runner(lanes2[0], gpu="0"), world.runner(lanes2[1], gpu="1")]
-    threads = [threading.Thread(target=r.work, kwargs={"until_idle": True}) for r in runners2]
+    threads = [
+        threading.Thread(target=r.work, kwargs={"until_idle": True}) for r in runners2
+    ]
     for t in threads:
         t.start()
     for t in threads:
         t.join(30)
     written = [w for lane in lanes1 + lanes2 for w in lane.written]
-    assert sorted(written) == sorted((world.tmp(k).name, t) for k in keys for t in range(3))  # exactly once
+    assert sorted(written) == sorted(
+        (world.tmp(k).name, t) for k in keys for t in range(3)
+    )  # exactly once
     for k in keys:
         assert _state(runners2[0], k) == "done"
-        assert once_product(world.std(k)) is not None and not world.prod(k).exists() and not world.tmp(k).exists()
+        assert (
+            once_product(world.std(k)) is not None
+            and not world.prod(k).exists()
+            and not world.tmp(k).exists()
+        )
 
 
 def test_negative_control_without_the_ledger_a_dataset_is_repeated(world):
@@ -802,10 +933,14 @@ def test_negative_control_without_the_ledger_a_dataset_is_repeated(world):
     for i in range(1, 4):
         world.add(f"Cell_{i:03d}", date=f"202611{i:02d}")
     cfg = world.cfg()
-    no_ledger = [next(c for c in roll.scan(cfg) if c.reason is None).key for _gpu in ("0", "1")]
+    no_ledger = [
+        next(c for c in roll.scan(cfg) if c.reason is None).key for _gpu in ("0", "1")
+    ]
     assert no_ledger[0] == no_ledger[1]  # repeated
     _start(world)
-    with_ledger = [world.runner(gpu=g).claim(finishing=False)["key"] for g in ("0", "1")]
+    with_ledger = [
+        world.runner(gpu=g).claim(finishing=False)["key"] for g in ("0", "1")
+    ]
     assert with_ledger[0] != with_ledger[1]
 
 
@@ -825,7 +960,9 @@ def test_hold_then_release_old(world):
     other = world.add("Cell_002", date="20261005")
     r.sync_scan()
     r.work(until_idle=True)
-    assert _state(r, other) == "done" and not world.prod(other).exists()  # not held: released
+    assert (
+        _state(r, other) == "done" and not world.prod(other).exists()
+    )  # not held: released
     assert world.prod(key).is_dir()
     assert r.release_old(key) is True
     assert _state(r, key) == "done" and not world.prod(key).exists()
@@ -838,7 +975,9 @@ def test_keep_old_holds_everything(world):
     assert _state(r, key) == "hold_old" and world.prod(key).is_dir()
 
 
-@pytest.mark.parametrize("bad", ["symlink", "wrong_name", "outside_viewer", "standard_not_once", "busy"])
+@pytest.mark.parametrize(
+    "bad", ["symlink", "wrong_name", "outside_viewer", "standard_not_once", "busy"]
+)
 def test_release_refuses_each_bad_path(world, bad, tmp_path):
     key, r = _held(world)
     prod = world.prod(key)
@@ -880,7 +1019,9 @@ def test_release_refuses_a_row_not_swapped_and_verified(world):
     assert roll.release_refusals(good, roll.Activity(), 0) == []
     for state in ("written", "swapping", "done", "queued"):
         refusals = roll.release_refusals(dict(good, state=state), roll.Activity(), 0)
-        assert refusals == [f"ledger state {state} (verified=1) is not swapped and verified"]
+        assert refusals == [
+            f"ledger state {state} (verified=1) is not swapped and verified"
+        ]
 
 
 # --- a label changed to delete after the pick (FU14) ---------------------------------
@@ -902,7 +1043,9 @@ def test_a_label_changed_to_delete_holds_the_dataset_and_touches_nothing(world, 
         removed.append(path)
         return roll.remove_tree(path, stop)
 
-    lane = FakeLane(after_t=lambda t: when == "running" and t == 1 and world.label(key, "delete"))
+    lane = FakeLane(
+        after_t=lambda t: when == "running" and t == 1 and world.label(key, "delete")
+    )
     if when == "written":
         r0 = _start(world, swap=False)
         r0.work(until_idle=True)
@@ -910,16 +1053,27 @@ def test_a_label_changed_to_delete_holds_the_dataset_and_touches_nothing(world, 
         world.label(key, "delete")
     r = _start(world, lane, rename=rename, remove=remove)
     if when == "before_release":
-        r._rebuild = lambda leaf, store: hooks.setdefault("mips", world.label(key, "delete"))
+        r._rebuild = lambda leaf, store: hooks.setdefault(
+            "mips", world.label(key, "delete")
+        )
     r.work(until_idle=True)
     row = r.ledger.get(key)
-    assert row["state"] == "held" and row["reason"] == roll.HELD_DELETE and row["label"] == "delete"
+    assert (
+        row["state"] == "held"
+        and row["reason"] == roll.HELD_DELETE
+        and row["label"] == "delete"
+    )
     assert removed == [] and "removed" not in [e["kind"] for e in r.ledger.events(key)]
     if when in ("running", "written"):
         assert renames == [] and row["failed_state"] == "written"
-        assert once_product(world.std(key)) is None and once_product(world.tmp(key)) is not None
+        assert (
+            once_product(world.std(key)) is None
+            and once_product(world.tmp(key)) is not None
+        )
     else:
-        assert row["failed_state"] == ("swapped" if when == "after_swap" else "releasing")
+        assert row["failed_state"] == (
+            "swapped" if when == "after_swap" else "releasing"
+        )
         assert world.prod(key).is_dir() and once_product(world.std(key)) is not None
         assert world.mips == [] if when == "after_swap" else True
     st = roll.build_status(r.ledger, r.cfg)
@@ -977,13 +1131,19 @@ def test_a_pause_frees_the_gpu_and_resumes_the_same_dataset(world):
             return roll.Activity()
         gate_calls.append(1)
         # a stream session opens before t=1 and closes after two polls of the wait
-        return roll.Activity(sessions=[{"raw_root": "/x", "base_name": "y"}] if len(gate_calls) in (2, 3, 4) else [])
+        return roll.Activity(
+            sessions=[{"raw_root": "/x", "base_name": "y"}]
+            if len(gate_calls) in (2, 3, 4)
+            else []
+        )
 
     lane = Freeing()
     r = _start(world, lane, activity=activity)
     r.work(until_idle=True)
     assert _state(r, key) == "done"
-    assert len(lane.calls) == 2 and lane.calls[0]["out"] == lane.calls[1]["out"] == world.tmp(key)
+    assert len(lane.calls) == 2 and lane.calls[0]["out"] == lane.calls[1][
+        "out"
+    ] == world.tmp(key)
     assert [t for _, t in lane.written] == [0, 1, 2]  # each timepoint once
     assert lane.frees[0] is True  # the pause dropped the plans and emptied the cache
     kinds = [e["kind"] for e in r.ledger.events(key)]
@@ -1003,7 +1163,11 @@ def test_a_resume_after_a_pause_waits_for_free_vram(world):
         if tickets:
             return roll.Activity()
         gate_calls.append(1)
-        return roll.Activity(sessions=[{"raw_root": "/x", "base_name": "y"}] if len(gate_calls) in (2, 3) else [])
+        return roll.Activity(
+            sessions=[{"raw_root": "/x", "base_name": "y"}]
+            if len(gate_calls) in (2, 3)
+            else []
+        )
 
     lane = Freeing()
     r = _start(world, lane, activity=activity)
@@ -1060,7 +1224,10 @@ def test_stop_versus_pause_a_stop_while_paused_leaves_it_queued(world):
     r2 = _start(world, lane2, only={key2})
     r2.work(until_idle=True)
     assert _state(r2, key2) == "queued"
-    assert "paused" not in [e["kind"] for e in r2.ledger.events(key2)] and True not in lane2.frees
+    assert (
+        "paused" not in [e["kind"] for e in r2.ledger.events(key2)]
+        and True not in lane2.frees
+    )
 
     # both resume where they stopped
     lane3 = FakeLane()
@@ -1068,7 +1235,8 @@ def test_stop_versus_pause_a_stop_while_paused_leaves_it_queued(world):
     r3.work(until_idle=True)
     assert _state(r3, key) == "done" and _state(r3, key2) == "done"
     assert sorted(lane3.written) == sorted(
-        [(world.tmp(key).name, 1), (world.tmp(key).name, 2)] + [(world.tmp(key2).name, 1), (world.tmp(key2).name, 2)]
+        [(world.tmp(key).name, 1), (world.tmp(key).name, 2)]
+        + [(world.tmp(key2).name, 1), (world.tmp(key2).name, 2)]
     )
 
 
@@ -1127,7 +1295,13 @@ def test_no_cuda_in_the_worker_starts_no_dataset_and_records_the_device(world):
     assert row["state"] == "done" and row["attempts"] == 0
     assert (row["device_name"], row["device_index"]) == (GPU["name"], GPU["index"])
     assert json.loads(row["provenance"])["cuda_device"] == GPU
-    assert lane.calls and json.loads((world.std(key) / ONCE_MARKER).read_text())["provenance"]["cuda_device"] == GPU
+    assert (
+        lane.calls
+        and json.loads((world.std(key) / ONCE_MARKER).read_text())["provenance"][
+            "cuda_device"
+        ]
+        == GPU
+    )
 
 
 def test_cuda_lost_after_the_claim_defers_and_never_fails(world):
@@ -1161,7 +1335,15 @@ def test_prod_lane_runs_on_cuda_only(tmp_path, monkeypatch):
     psf.write_bytes(b"psf")
     lane = roll.ProdLane(psf)
     lane._loaded = ("psf", "decon")
-    out = lane.run(["a"], tmp_path / "o", out_root=tmp_path, n_timepoints=1, gate=None, on_progress=None, provenance={})
+    out = lane.run(
+        ["a"],
+        tmp_path / "o",
+        out_root=tmp_path,
+        n_timepoints=1,
+        gate=None,
+        on_progress=None,
+        provenance={},
+    )
     assert got["device"] == "cuda" and out.complete
 
 
@@ -1169,7 +1351,9 @@ def test_ledger_gains_the_device_columns(tmp_path):
     """A ledger created before the device columns gets them on open."""
     path = tmp_path / "ledger.sqlite3"
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE datasets (key TEXT PRIMARY KEY, leaf TEXT NOT NULL, state TEXT NOT NULL)")
+    con.execute(
+        "CREATE TABLE datasets (key TEXT PRIMARY KEY, leaf TEXT NOT NULL, state TEXT NOT NULL)"
+    )
     con.commit()
     con.close()
     cols = {r[1] for r in roll.Ledger(path).conn.execute("PRAGMA table_info(datasets)")}
@@ -1193,9 +1377,19 @@ def test_plan_writes_nothing(world):
     assert after == before
     assert not world.ledger.exists() and not world.ledger.parent.exists()
     text = out.getvalue()
-    assert totals == {"datasets": 3, "volumes": 3 * (2 * 3), "bytes": totals["bytes"], "skipped": 2}
+    assert totals == {
+        "datasets": 3,
+        "volumes": 3 * (2 * 3),
+        "bytes": totals["bytes"],
+        "skipped": 2,
+    }
     assert "fewer timepoints than the old product (3 < 5)" in text
-    assert "write" in text and "swap" in text and "release" in text and "finer step" in text
+    assert (
+        "write" in text
+        and "swap" in text
+        and "release" in text
+        and "finer step" in text
+    )
     assert "finished short: 3 of 5" in text
 
 
@@ -1211,7 +1405,9 @@ def test_lane_refusal_fails_the_dataset_and_keeps_the_store(world):
         def run(self, raw_stores, out_store, **kw):
             Path(out_store).mkdir(parents=True)
             (Path(out_store) / "half").write_text("x")
-            raise LaneRefused(f"{out_store} was created by an earlier run with other inputs")
+            raise LaneRefused(
+                f"{out_store} was created by an earlier run with other inputs"
+            )
 
     r = _start(world, Refusing())
     r.work(until_idle=True)
@@ -1228,7 +1424,9 @@ def test_prod_lane_provenance_is_plain_json_and_stable(tmp_path):
     psf.write_bytes(b"psf bytes")
     lane = roll.ProdLane(psf)
     a, b = lane.provenance(), lane.provenance()
-    assert a == b  # no timestamps: a resume under the same code records no provenance change
+    assert (
+        a == b
+    )  # no timestamps: a resume under the same code records no provenance change
     assert json.loads(json.dumps(a)) == a
     assert a["route_version"] == ROUTE_VERSION == lane.route_version
     assert a["route_settings"] == dict(ROUTE_SETTINGS)
@@ -1242,13 +1440,18 @@ def test_prod_lane_provenance_is_plain_json_and_stable(tmp_path):
 def test_rebuild_mip_movies_is_backfills_call(world):
     key = world.add("Cell_001")
     r = _start(world)
-    r._rebuild = roll.rebuild_mip_movies  # the real one: backfill.mip_movie from the store's MIP series
+    r._rebuild = (
+        roll.rebuild_mip_movies
+    )  # the real one: backfill.mip_movie from the store's MIP series
     r.work(until_idle=True)
     assert _state(r, key) == "done"
     movies = Path(key) / "mip_movies"
     names = sorted(p.name for p in movies.iterdir())
     assert "Cell_001_C0.webm" in names and "Cell_001_composite.webm" in names
-    assert any(e["kind"] == "mip_movies" and e["dst"] == str(movies) for e in r.ledger.events(key))
+    assert any(
+        e["kind"] == "mip_movies" and e["dst"] == str(movies)
+        for e in r.ledger.events(key)
+    )
 
 
 # --- D10's deploy order, the handedness line ------------------------------------------
@@ -1283,17 +1486,30 @@ def test_swaps_wait_for_opym_backfill_to_run_the_guard(world):
     r = _start(world, rename=rename, systemctl=lambda: show["out"])
     _work_bounded(r)  # a held written row is not claimed again and again
     row = r.ledger.get(key)
-    assert row["state"] == "written" and renames == [] and once_product(world.std(key)) is None
-    assert row["reason"] == "swap held: opym-backfill.service is not active (ActiveState=inactive)"
+    assert (
+        row["state"] == "written"
+        and renames == []
+        and once_product(world.std(key)) is None
+    )
+    assert (
+        row["reason"]
+        == "swap held: opym-backfill.service is not active (ActiveState=inactive)"
+    )
     assert [e for e in r.ledger.events(key) if e["kind"] == "swap-held"]
-    assert "written, not swapped: 1 (swap held:" in roll.format_status(roll.build_status(r.ledger, r.cfg))
+    assert "written, not swapped: 1 (swap held:" in roll.format_status(
+        roll.build_status(r.ledger, r.cfg)
+    )
 
-    show["out"] = f"ActiveState=active\nActiveEnterTimestamp=@{changed - 60:.0f}\n"  # started before the change
+    show["out"] = (
+        f"ActiveState=active\nActiveEnterTimestamp=@{changed - 60:.0f}\n"  # started before the change
+    )
     _work_bounded(r)
     assert _state(r, key) == "written" and renames == []
     assert "restart it first" in roll.swap_gate(lambda: show["out"])
 
-    show["out"] = f"ActiveState=active\nActiveEnterTimestamp=@{time.time():.0f}\n"  # restarted with it
+    show["out"] = (
+        f"ActiveState=active\nActiveEnterTimestamp=@{time.time():.0f}\n"  # restarted with it
+    )
     r.work(until_idle=True)
     assert _state(r, key) == "done" and len(renames) == 2
 
@@ -1302,15 +1518,21 @@ def test_swap_gate_needs_the_guard_in_this_checkout(monkeypatch):
     from backfill import pipeline
 
     assert roll.swap_gate(backfill_restarted) is None
-    assert "unreadable" in roll.swap_gate(lambda: "ActiveState=active\nActiveEnterTimestamp=n/a\n")
+    assert "unreadable" in roll.swap_gate(
+        lambda: "ActiveState=active\nActiveEnterTimestamp=n/a\n"
+    )
     assert "not active (ActiveState=unknown)" in roll.swap_gate(lambda: "")
-    monkeypatch.setattr(pipeline, "once_product", lambda store: None)  # opym without once_product
+    monkeypatch.setattr(
+        pipeline, "once_product", lambda store: None
+    )  # opym without once_product
     assert "fallback once_product" in roll.swap_gate(backfill_restarted)
     monkeypatch.delattr(pipeline, "honour_once_product")
     assert "no honour_once_product" in roll.swap_gate(backfill_restarted)
 
 
-def test_swap_gate_holds_when_opym_changed_after_the_backfill_started(tmp_path, monkeypatch):
+def test_swap_gate_holds_when_opym_changed_after_the_backfill_started(
+    tmp_path, monkeypatch
+):
     """D10's other order: bioimaging pulled and opym-backfill restarted while opym was
     old (its fallback once_product, guard off), opym pulled after. The backfill started
     after backfill/pipeline.py changed but before opym's store.py did: swaps held."""
@@ -1329,7 +1551,9 @@ def test_swap_gate_holds_when_opym_changed_after_the_backfill_started(tmp_path, 
     os.utime(store_py, (started + 60, started + 60))  # opym pulled after the restart
     why = roll.swap_gate(show)
     assert why is not None and "restart it first" in why
-    os.utime(store_py, (started - 60, started - 60))  # opym was already new at the restart
+    os.utime(
+        store_py, (started - 60, started - 60)
+    )  # opym was already new at the restart
     assert roll.swap_gate(show) is None
 
 
@@ -1378,12 +1602,29 @@ def test_status_names_the_step_and_shows_idle_between_datasets(world):
     r.work(until_idle=True)
 
     assert _state(r, k1) == "done" and _state(r, k2) == "done"
-    assert ("rebuilding mip_movies", k1) in seen and ("rebuilding mip_movies", k2) in seen
+    assert ("rebuilding mip_movies", k1) in seen and (
+        "rebuilding mip_movies",
+        k2,
+    ) in seen
     first_done = seen.index(("rebuilding mip_movies", k1))
     between = seen[first_done + 1]  # the next claim, after k1 finished
     assert between == ("idle: claiming the next dataset", None)
     steps = [s for s, k in beats if k == k1 and s != "running"]
-    assert steps == ["preparing", "verifying", "swapping", "rebuilding mip_movies", "releasing the old product"]
-    idle = {"worker": "gpu0", "pid": 1, "state": "idle: claiming the next dataset", "key": None, "age_s": 0}
+    assert steps == [
+        "preparing",
+        "verifying",
+        "swapping",
+        "rebuilding mip_movies",
+        "releasing the old product",
+    ]
+    idle = {
+        "worker": "gpu0",
+        "pid": 1,
+        "state": "idle: claiming the next dataset",
+        "key": None,
+        "age_s": 0,
+    }
     text = roll.format_status({**roll.build_status(r.ledger, r.cfg), "workers": [idle]})
-    assert "gpu0 (pid 1): idle: claiming the next dataset   (0 s ago)" in text  # no dataset, no progress
+    assert (
+        "gpu0 (pid 1): idle: claiming the next dataset   (0 s ago)" in text
+    )  # no dataset, no progress

@@ -27,7 +27,9 @@ CHANNELS = ("C0", "C1")
 CHANNEL_LABELS = {"C0": "488 memNG", "C1": "561 mScarlet-2xFYVE"}
 
 
-def find_dsr_tif(sweep_root: Path, stage_dir: Path, variant_name: str, decon: bool, channel: str) -> Path:
+def find_dsr_tif(
+    sweep_root: Path, stage_dir: Path, variant_name: str, decon: bool, channel: str
+) -> Path:
     """The driver's DSR output lands in one of two places depending on
     whether the variant ran decon first:
       - decon arm:    <stage_dir>/Decon_<name>/DSR/Cell_005_<ch>_T000.tif
@@ -94,7 +96,9 @@ def build_masks(nodecon_vol: np.ndarray) -> dict:
     cell = ndi.binary_closing(cell, iterations=2)
     empty = interior & ~ndi.binary_dilation(cell, iterations=8)
 
-    edge_shell = ndi.binary_erosion(interior, iterations=1) & ~ndi.binary_erosion(interior, iterations=4)
+    edge_shell = ndi.binary_erosion(interior, iterations=1) & ~ndi.binary_erosion(
+        interior, iterations=4
+    )
     edge_core = ndi.binary_erosion(interior, iterations=6)
 
     return {
@@ -127,7 +131,9 @@ def edge_shell_ratio(vol: np.ndarray, masks: dict) -> float:
     return shell_mean / interior_mean
 
 
-def isolated_maxima_count(vol: np.ndarray, cell: np.ndarray, bg: float, sigma: float, thresh_k: float = 12.0) -> int:
+def isolated_maxima_count(
+    vol: np.ndarray, cell: np.ndarray, bg: float, sigma: float, thresh_k: float = 12.0
+) -> int:
     """3x3x3 local maxima whose value exceeds their 26-neighbour max by a
     margin AND sit above bg + thresh_k*sigma -- the over-sharpening
     signature (isolated 2-3 voxel spikes) counted in earlier sweeps."""
@@ -135,7 +141,11 @@ def isolated_maxima_count(vol: np.ndarray, cell: np.ndarray, bg: float, sigma: f
     footprint = np.ones((3, 3, 3), dtype=bool)
     footprint[1, 1, 1] = False
     local_max = ndi.maximum_filter(vol, footprint=footprint)
-    spikes = cell & (vol > thresh) & (vol.astype(np.float32) > local_max.astype(np.float32) + sigma)
+    spikes = (
+        cell
+        & (vol > thresh)
+        & (vol.astype(np.float32) > local_max.astype(np.float32) + sigma)
+    )
     return int(spikes.sum())
 
 
@@ -151,7 +161,9 @@ def compute_variant_metrics(vol: np.ndarray, masks: dict) -> dict:
     n_spikes = isolated_maxima_count(vol, cell, bg, sigma if sigma > 0 else 1.0)
     frac_clipped = float((cell_vals <= 0).mean()) if cell_vals.size else float("nan")
     edge_ratio = edge_shell_ratio(vol, masks)
-    noise_rank = sigma / peak_minus_bg if peak_minus_bg and peak_minus_bg > 0 else float("nan")
+    noise_rank = (
+        sigma / peak_minus_bg if peak_minus_bg and peak_minus_bg > 0 else float("nan")
+    )
     return {
         "bg": bg,
         "sigma": sigma,
@@ -181,8 +193,10 @@ def run(sweep_root: Path, variants_json: Path, render_dir: Path) -> dict:
         for ch in CHANNELS:
             path = find_dsr_tif(sweep_root, stage_dir, name, decon, ch)
             vol = tifffile.imread(path)
-            print(f"loaded {name}/{ch}: {path} shape={vol.shape} dtype={vol.dtype} "
-                  f"min={vol.min()} max={vol.max()}")
+            print(
+                f"loaded {name}/{ch}: {path} shape={vol.shape} dtype={vol.dtype} "
+                f"min={vol.min()} max={vol.max()}"
+            )
             vols_by_variant_channel[(name, ch)] = vol.astype(np.float32)
 
     # Pass 2: build masks from nodecon per channel.
@@ -190,8 +204,10 @@ def run(sweep_root: Path, variants_json: Path, render_dir: Path) -> dict:
         nodecon_vol = vols_by_variant_channel[("nodecon", ch)]
         masks_by_channel[ch] = build_masks(nodecon_vol)
         m = masks_by_channel[ch]
-        print(f"[masks] {ch}: interior={m['interior'].sum()} cell={m['cell'].sum()} "
-              f"empty={m['empty'].sum()} nodecon_bg={m['bg']:.2f} sigma={m['sigma']:.2f}")
+        print(
+            f"[masks] {ch}: interior={m['interior'].sum()} cell={m['cell'].sum()} "
+            f"empty={m['empty'].sum()} nodecon_bg={m['bg']:.2f} sigma={m['sigma']:.2f}"
+        )
 
     # Pass 3: metrics, one pass, intermediates printed.
     for v in variants:
@@ -200,7 +216,13 @@ def run(sweep_root: Path, variants_json: Path, render_dir: Path) -> dict:
         for ch in CHANNELS:
             vol = vols_by_variant_channel[(name, ch)]
             m = compute_variant_metrics(vol, masks_by_channel[ch])
-            print(f"[metrics] {name}/{ch}: " + ", ".join(f"{k}={val:.3g}" if isinstance(val, float) else f"{k}={val}" for k, val in m.items()))
+            print(
+                f"[metrics] {name}/{ch}: "
+                + ", ".join(
+                    f"{k}={val:.3g}" if isinstance(val, float) else f"{k}={val}"
+                    for k, val in m.items()
+                )
+            )
             row[ch] = m
         metrics[name] = row
 

@@ -1,4 +1,5 @@
 """synthetic_opm_psf: the model's geometry is the OPM's, and the knobs do what their names say."""
+
 from dataclasses import replace
 
 import numpy as np
@@ -12,7 +13,14 @@ SHAPE = (41, 31, 21)  # (k, u, v)
 
 def _base(**kw):
     # ideal optics, a thin sheet with no tail or lobe: the cleanest case for geometry
-    return S.OPMPSFModel(na=0.8, wavelength_um=0.517, sheet_sigma_um=0.5, tail_frac=0.0, lobe_amp=0.0, **kw)
+    return S.OPMPSFModel(
+        na=0.8,
+        wavelength_um=0.517,
+        sheet_sigma_um=0.5,
+        tail_frac=0.0,
+        lobe_amp=0.0,
+        **kw,
+    )
 
 
 def test_normalised_finite_and_peak_at_centre():
@@ -27,7 +35,9 @@ def test_no_aberration_is_point_symmetric_and_spherical_aberration_breaks_it():
     # sheet symmetric in n, O1 PSF symmetric in z: reflecting (k, u) through the emitter is a symmetry
     assert np.allclose(sym, sym[::-1, ::-1, :], rtol=0, atol=2e-3 * sym.max())
     sa = S.raw_psf(_base(zern={11: 1.2}), SHAPE)
-    assert not np.allclose(sa, sa[::-1, ::-1, :], rtol=0, atol=2e-3 * sa.max())  # negative control
+    assert not np.allclose(
+        sa, sa[::-1, ::-1, :], rtol=0, atol=2e-3 * sa.max()
+    )  # negative control
 
 
 def _slope_u_per_k(p):
@@ -64,7 +74,12 @@ def test_recentre_and_taper():
     a[2, 3, 6] = 1.0
     assert np.unravel_index(recentre(a).argmax(), a.shape) == (4, 4, 4)
     t = taper(np.ones((40, 40, 40)))
-    assert t[0].max() == 0 and t[:, 0].max() == 0 and t[:, :, -1].max() == 0 and t[20, 20, 20] == 1.0
+    assert (
+        t[0].max() == 0
+        and t[:, 0].max() == 0
+        and t[:, :, -1].max() == 0
+        and t[20, 20, 20] == 1.0
+    )
 
 
 def test_fit_residuals_vanish_at_the_truth_and_grow_when_na_is_wrong():
@@ -82,4 +97,7 @@ def test_fit_residuals_vanish_at_the_truth_and_grow_when_na_is_wrong():
     x_bad = x_true.copy()
     x_bad[names.index("na")] = 0.5
     assert at_truth < 1e-3
-    assert np.sqrt(np.mean(residuals(x_bad, meas, base, valid) ** 2)) > 20 * at_truth + 0.05
+    assert (
+        np.sqrt(np.mean(residuals(x_bad, meas, base, valid) ** 2))
+        > 20 * at_truth + 0.05
+    )

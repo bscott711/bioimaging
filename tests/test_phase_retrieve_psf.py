@@ -20,8 +20,13 @@ NOLL_INDICES = (4, 5, 6, 7, 8, 9, 10, 11)
 
 @pytest.fixture
 def params():
-    return PSFModelParams(na=1.35, wavelength_um=0.52, refractive_index=1.518,
-                           xy_pixel_size_um=0.136, dz_um=0.1)
+    return PSFModelParams(
+        na=1.35,
+        wavelength_um=0.52,
+        refractive_index=1.518,
+        xy_pixel_size_um=0.136,
+        dz_um=0.1,
+    )
 
 
 def _ground_truth_pupil(params, ny, nx, coeffs):
@@ -48,7 +53,9 @@ def test_zernike_noll_orthonormality():
     mask = rho <= 1.0
     area = mask.sum()
 
-    basis = {j: zernike_noll(j, rho[mask], theta[mask]) for j in (1, 2, 3, *NOLL_INDICES)}
+    basis = {
+        j: zernike_noll(j, rho[mask], theta[mask]) for j in (1, 2, 3, *NOLL_INDICES)
+    }
     max_offdiag = 0.0
     diag_values = []
     for i in basis:
@@ -80,8 +87,13 @@ def test_phase_retrieval_recovers_pupil_noise_free(params):
     psf_gt = simulate_psf_from_pupil(pupil_gt, z_positions_um, params)
     psf_gt_norm = psf_gt / psf_gt.sum()
 
-    result = retrieve_pupil_phase(psf_gt_norm, params, n_iterations=40,
-                                   zernike_regularize=True, noll_indices=NOLL_INDICES)
+    result = retrieve_pupil_phase(
+        psf_gt_norm,
+        params,
+        n_iterations=40,
+        zernike_regularize=True,
+        noll_indices=NOLL_INDICES,
+    )
 
     for j in NOLL_INDICES:
         expected = gt_coeffs.get(j, 0.0)
@@ -105,8 +117,13 @@ def test_phase_retrieval_recovers_pupil_with_noise(params):
     psf_noisy = rng.poisson(psf_gt_scaled).astype(float)
     psf_noisy_norm = psf_noisy / psf_noisy.sum()
 
-    result = retrieve_pupil_phase(psf_noisy_norm, params, n_iterations=40,
-                                   zernike_regularize=True, noll_indices=NOLL_INDICES)
+    result = retrieve_pupil_phase(
+        psf_noisy_norm,
+        params,
+        n_iterations=40,
+        zernike_regularize=True,
+        noll_indices=NOLL_INDICES,
+    )
 
     for j in NOLL_INDICES:
         expected = gt_coeffs.get(j, 0.0)
@@ -124,8 +141,13 @@ def test_phase_retrieval_zero_aberration_stays_zero(params):
     psf_gt = simulate_psf_from_pupil(pupil_gt, z_positions_um, params)
     psf_gt_norm = psf_gt / psf_gt.sum()
 
-    result = retrieve_pupil_phase(psf_gt_norm, params, n_iterations=30,
-                                   zernike_regularize=True, noll_indices=NOLL_INDICES)
+    result = retrieve_pupil_phase(
+        psf_gt_norm,
+        params,
+        n_iterations=30,
+        zernike_regularize=True,
+        noll_indices=NOLL_INDICES,
+    )
 
     for j in NOLL_INDICES:
         assert abs(result.zernike_coeffs[j]) < 0.01
@@ -136,14 +158,18 @@ def test_psf_tiff_roundtrip_preserves_dz_tag(params, tmp_path):
     support = pupil_support_mask(ny, nx, params)
     pupil = support.astype(complex)
     result = PhaseRetrievalResult(
-        pupil=pupil, zernike_coeffs={4: 0.1}, noll_indices=(4,),
-        residual_history=[0.01], params=params,
+        pupil=pupil,
+        zernike_coeffs={4: 0.1},
+        noll_indices=(4,),
+        residual_history=[0.01],
+        params=params,
     )
 
     out_tif = tmp_path / "phase_retrieved_psf.tif"
     out_json = tmp_path / "phase_retrieved_psf.json"
-    psf = regenerate_and_save_psf(result, nz=11, out_tif_path=out_tif,
-                                   out_json_path=out_json, target_energy=1.0)
+    psf = regenerate_and_save_psf(
+        result, nz=11, out_tif_path=out_tif, out_json_path=out_json, target_energy=1.0
+    )
 
     assert psf.shape == (11, ny, nx)
     assert out_tif.exists() and out_json.exists()

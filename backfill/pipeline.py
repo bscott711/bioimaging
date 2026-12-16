@@ -41,7 +41,12 @@ from opym.registry import StatusRegistry, master_file_fingerprint
 from opym.stream import bfill
 from opym.store import mip_movies_dir
 from opym.stream.bfill import DEFAULT_SETTLE_S, LOCK_STALE_S
-from opym.roi_detect import EXPECTED_H, EXPECTED_W, auto_detect_rois, compute_reference_projection
+from opym.roi_detect import (
+    EXPECTED_H,
+    EXPECTED_W,
+    auto_detect_rois,
+    compute_reference_projection,
+)
 from opym.utils import (
     OutputFormat,
     derive_paths,
@@ -73,11 +78,12 @@ from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
 
 try:
     from opym.store import once_product
-except ImportError:  # opym before the once roll (D10): it cannot write a once product either
+except (
+    ImportError
+):  # opym before the once roll (D10): it cannot write a once product either
 
     def once_product(store) -> dict | None:  # type: ignore[misc]
         return None
-
 
 
 class DatasetProcessingError(Exception):
@@ -286,7 +292,9 @@ def _clean_stale_deskew_output(dsr_dir: Path) -> None:
         shutil.rmtree(dsr_dir)
 
 
-def _channels_to_output(extraction_plan: list[tuple[int, bool, str, int]]) -> list[int] | None:
+def _channels_to_output(
+    extraction_plan: list[tuple[int, bool, str, int]],
+) -> list[int] | None:
     channels = [out_c for (_raw_c, _is_top, _laser, out_c) in extraction_plan]
     return channels or None
 
@@ -400,7 +408,9 @@ def detect_rois(
     existing = registry.get_dataset(ds.dataset_key)
     if existing and existing.get("signal_flag") in ("dead", "corrupt"):
         current_fp = master_file_fingerprint(ds.master_file)
-        if current_fp is not None and current_fp == existing.get("master_file_fingerprint"):
+        if current_fp is not None and current_fp == existing.get(
+            "master_file_fingerprint"
+        ):
             return None, None, existing["signal_flag"]
 
     registry.start_stage(ds.dataset_key, "roi_detect")
@@ -446,7 +456,8 @@ def detect_rois(
                 f"recovered {actual_timepoints} real timepoint(s)"
             )
         _write_triage_preview(
-            max_proj, mip_movies_dir(resolve_output_base(ds.leaf_dir)) / "triage_preview.jpg"
+            max_proj,
+            mip_movies_dir(resolve_output_base(ds.leaf_dir)) / "triage_preview.jpg",
         )
 
         registry.finish_stage(ds.dataset_key, "roi_detect", status="done")
@@ -461,7 +472,9 @@ def detect_rois(
         registry.set_master_file_fingerprint(
             ds.dataset_key, master_file_fingerprint(ds.master_file)
         )
-        registry.finish_stage(ds.dataset_key, "roi_detect", status="failed", error=str(e))
+        registry.finish_stage(
+            ds.dataset_key, "roi_detect", status="failed", error=str(e)
+        )
         raise
     except Exception as e:  # noqa: BLE001 - reported into the registry, then re-raised
         classification = _classify_unreadable_raw_file(e)
@@ -470,7 +483,9 @@ def detect_rois(
             registry.set_master_file_fingerprint(
                 ds.dataset_key, master_file_fingerprint(ds.master_file)
             )
-        registry.finish_stage(ds.dataset_key, "roi_detect", status="failed", error=str(e))
+        registry.finish_stage(
+            ds.dataset_key, "roi_detect", status="failed", error=str(e)
+        )
         raise
 
 
@@ -512,7 +527,9 @@ def crop_and_convert(
     zarr_out_dir = derive_paths(ds.master_file, OutputFormat.ZARR).output_dir
     tiff_out_dir = derive_paths(ds.master_file, OutputFormat.TIFF_SERIES).output_dir
 
-    if registry.is_stage_done(ds.dataset_key, "crop_zarr") and _output_looks_present(zarr_out_dir):
+    if registry.is_stage_done(ds.dataset_key, "crop_zarr") and _output_looks_present(
+        zarr_out_dir
+    ):
         pass
     else:
         registry.start_stage(ds.dataset_key, "crop_zarr")
@@ -533,13 +550,20 @@ def crop_and_convert(
                 max_timepoints=readable.actual_timepoints,
             )
             registry.finish_stage(
-                ds.dataset_key, "crop_zarr", status="done", output_path=str(zarr_out_dir)
+                ds.dataset_key,
+                "crop_zarr",
+                status="done",
+                output_path=str(zarr_out_dir),
             )
         except Exception as e:  # noqa: BLE001
-            registry.finish_stage(ds.dataset_key, "crop_zarr", status="failed", error=str(e))
+            registry.finish_stage(
+                ds.dataset_key, "crop_zarr", status="failed", error=str(e)
+            )
             raise DatasetProcessingError(f"crop_zarr failed: {e}") from e
 
-    if registry.is_stage_done(ds.dataset_key, "crop_tiff") and _output_looks_present(tiff_out_dir):
+    if registry.is_stage_done(ds.dataset_key, "crop_tiff") and _output_looks_present(
+        tiff_out_dir
+    ):
         pass
     else:
         registry.start_stage(ds.dataset_key, "crop_tiff")
@@ -560,10 +584,15 @@ def crop_and_convert(
                 max_timepoints=readable.actual_timepoints,
             )
             registry.finish_stage(
-                ds.dataset_key, "crop_tiff", status="done", output_path=str(tiff_out_dir)
+                ds.dataset_key,
+                "crop_tiff",
+                status="done",
+                output_path=str(tiff_out_dir),
             )
         except Exception as e:  # noqa: BLE001
-            registry.finish_stage(ds.dataset_key, "crop_tiff", status="failed", error=str(e))
+            registry.finish_stage(
+                ds.dataset_key, "crop_tiff", status="failed", error=str(e)
+            )
             raise DatasetProcessingError(f"crop_tiff failed: {e}") from e
 
     return zarr_out_dir, tiff_out_dir
@@ -620,7 +649,9 @@ def _psf_map_ticket_kwargs(decon_psf: Path | None, labels: list[str]) -> dict:
     return {"psf_paths": psfs, **psf_ticket_fields(labels, decon_psf)}
 
 
-def _fail_deskew_for_psf_map(ds: LeafDataset, registry: StatusRegistry, err: Exception) -> None:
+def _fail_deskew_for_psf_map(
+    ds: LeafDataset, registry: StatusRegistry, err: Exception
+) -> None:
     """Records an unmapped channel (or a bad map) as a failed `deskew` stage,
     like the z-step guard: the dashboard shows the reason and the dataset is
     retried every pass, so adding the PSF to the map heals it."""
@@ -694,7 +725,9 @@ def submit_deskew_ticket(
     # (`_C00`, `CamA`), so with a PSF map active it takes the map's `default`
     # or fails here, before anything below deletes or submits.
     channel_patterns_str = scan_channel_patterns(tiff_out_dir)
-    channel_patterns = channel_patterns_str.split(", ") if channel_patterns_str else None
+    channel_patterns = (
+        channel_patterns_str.split(", ") if channel_patterns_str else None
+    )
     try:
         psf_args = _psf_map_ticket_kwargs(
             decon_psf, [_store_channel_label(p) for p in channel_patterns or [""]]
@@ -710,7 +743,9 @@ def submit_deskew_ticket(
         except FileNotFoundError:
             pass
 
-    paths = derive_paths(ds.master_file, OutputFormat.ZARR)  # only used for its metadata_file path
+    paths = derive_paths(
+        ds.master_file, OutputFormat.ZARR
+    )  # only used for its metadata_file path
     z_step_um = parse_z_step(paths.metadata_file, default_z_step=GUESSED_Z_STEP_UM)
 
     ticket_path = _admitted_submit(
@@ -726,7 +761,9 @@ def submit_deskew_ticket(
     if ticket_path is None:
         return None
     registry.set_decon_psf(ds.dataset_key, str(decon_psf) if decon_psf else None)
-    registry.set_decon_params(ds.dataset_key, decon_params_fingerprint() if decon_psf else None)
+    registry.set_decon_params(
+        ds.dataset_key, decon_params_fingerprint() if decon_psf else None
+    )
     registry.start_stage(ds.dataset_key, "deskew", ticket_path=str(ticket_path))
     # The MIPs on disk were made from the output this ticket replaces. A
     # `done` row left behind made opym-dashboard report ~450 re-submitted
@@ -820,8 +857,10 @@ def store_not_ready_reason(store: Path, now: float | None = None) -> str | None:
         if lock_age is not None:
             if lock_age < LOCK_STALE_S:
                 return STILL_ARRIVING
-            return ("was left part-way by an SSH backfill that stopped; "
-                    "run opym-backfill-send again to finish it")
+            return (
+                "was left part-way by an SSH backfill that stopped; "
+                "run opym-backfill-send again to finish it"
+            )
     try:
         if now - store_newest_mtime(store) < _zarr_settle_seconds():
             return STILL_ARRIVING
@@ -856,7 +895,9 @@ def _store_still_arriving(store: Path, now: float | None = None) -> bool:
     window = _zarr_settle_seconds()
     if window <= 0:
         return False
-    return (now if now is not None else time.time()) - store_newest_mtime(store) < window
+    return (now if now is not None else time.time()) - store_newest_mtime(
+        store
+    ) < window
 
 
 def _read_zarray(pixel_dir: Path) -> dict:
@@ -966,6 +1007,7 @@ def build_zarr_pyramid_mirror(
     acquisition data is never touched -- every link lives under `mirror_dir`,
     this pipeline's own per-dataset output namespace.
     """
+
     def _relink(link_path: Path, target: Path) -> None:
         """`Path.exists()` follows symlinks and reports False for a
         DANGLING one (e.g. built while the store was still mid-Globus-
@@ -1053,7 +1095,9 @@ def build_zarr_pyramid_mirror(
             # real time series, `_run_mip_encode`'s single-timepoint
             # ("poster") branch matches PetaKit5D's MIP output against
             # `channel_zarr_paths` names, not per-timepoint names.
-            zarray_3d = json.dumps({**zarray, "shape": shape[1:], "chunks": zarray["chunks"][1:]})
+            zarray_3d = json.dumps(
+                {**zarray, "shape": shape[1:], "chunks": zarray["chunks"][1:]}
+            )
             built.add(mirror_dir / store.name)
             _mirror_store_dir(mirror_dir / store.name, pixel_dir / "0", zarray_3d)
             continue
@@ -1062,7 +1106,9 @@ def build_zarr_pyramid_mirror(
         # `.zarray` is the 4D one minus its leading (t) axis; chunk data for
         # timepoint t lives under `pixel_dir/<t>/`.
         n_t = shape[0] if max_timepoints is None else min(shape[0], max_timepoints)
-        zarray_3d = json.dumps({**zarray, "shape": shape[1:], "chunks": zarray["chunks"][1:]})
+        zarray_3d = json.dumps(
+            {**zarray, "shape": shape[1:], "chunks": zarray["chunks"][1:]}
+        )
         prefix = dataset_prefix or parse_zarr_group_prefix(store)
         for t in range(n_t):
             chunk_src = pixel_dir / str(t)
@@ -1312,7 +1358,11 @@ def build_decon_staging_dir(
             write_decon_staged_tiff(arr[0], dst)
             continue
 
-        n_t = arr.shape[0] if max_timepoints is None else min(arr.shape[0], max_timepoints)
+        n_t = (
+            arr.shape[0]
+            if max_timepoints is None
+            else min(arr.shape[0], max_timepoints)
+        )
         prefix = dataset_prefix or parse_zarr_group_prefix(store)
         source_mtime = store_newest_mtime(store)
         if timepoints is not None:
@@ -1320,7 +1370,11 @@ def build_decon_staging_dir(
             # `max_timepoints` -- the first N -- cannot express). Asking for a
             # frame the store does not hold is an error, not a skip: a trial
             # silently staged on the wrong timepoint is worse than none.
-            bad = [t for t in timepoints if not 0 <= t < arr.shape[0] or not (pixel_dir / str(t)).is_dir()]
+            bad = [
+                t
+                for t in timepoints
+                if not 0 <= t < arr.shape[0] or not (pixel_dir / str(t)).is_dir()
+            ]
             if bad:
                 raise ValueError(f"{store.name}: timepoints {bad} are not in the store")
             wanted = list(timepoints)
@@ -1362,7 +1416,9 @@ def _drop_stale_staged_frame(dst: Path, source_mtime: float) -> None:
         pass
 
 
-def _live_lane_owns_deskew(ds: LeafDataset, registry: StatusRegistry, decon_psf: Path | None) -> bool:
+def _live_lane_owns_deskew(
+    ds: LeafDataset, registry: StatusRegistry, decon_psf: Path | None
+) -> bool:
     """Hand-off from the live lane (opym.stream.live), which deconvolves and
     deskews a streamed acquisition timepoint by timepoint into this dataset's
     own DSR directory and records the outcome in `.live_status.json` there.
@@ -1385,7 +1441,10 @@ def _live_lane_owns_deskew(ds: LeafDataset, registry: StatusRegistry, decon_psf:
         return True
     if status.get("state") != "complete":
         return False
-    if status.get("decon_psf") != str(decon_psf) or status.get("decon_params") != decon_params_fingerprint():
+    if (
+        status.get("decon_psf") != str(decon_psf)
+        or status.get("decon_params") != decon_params_fingerprint()
+    ):
         return False
     n_t = dataset_timepoints(ds)
     n_c = len(ds.channel_zarr_paths)
@@ -1402,8 +1461,12 @@ def _live_lane_owns_deskew(ds: LeafDataset, registry: StatusRegistry, decon_psf:
             return False
         registry.set_decon_psf(ds.dataset_key, str(decon_psf))
         registry.set_decon_params(ds.dataset_key, decon_params_fingerprint())
-        registry.finish_stage(ds.dataset_key, "deskew", status="done", output_path=str(store))
-        log(f"{ds.dataset_key}: deskewed live into {store.name} ({n_t} timepoints), skipping batch deskew")
+        registry.finish_stage(
+            ds.dataset_key, "deskew", status="done", output_path=str(store)
+        )
+        log(
+            f"{ds.dataset_key}: deskewed live into {store.name} ({n_t} timepoints), skipping batch deskew"
+        )
         return True
     frames = parse_dsr_frame_names(dsr_dir)
     if n_t < 1 or not all((c, t) in frames for c in range(n_c) for t in range(n_t)):
@@ -1414,7 +1477,9 @@ def _live_lane_owns_deskew(ds: LeafDataset, registry: StatusRegistry, decon_psf:
         return False
     registry.set_decon_psf(ds.dataset_key, str(decon_psf))
     registry.set_decon_params(ds.dataset_key, decon_params_fingerprint())
-    registry.finish_stage(ds.dataset_key, "deskew", status="done", output_path=str(dsr_dir))
+    registry.finish_stage(
+        ds.dataset_key, "deskew", status="done", output_path=str(dsr_dir)
+    )
     log(f"{ds.dataset_key}: deskewed live ({n_t} timepoints), skipping batch deskew")
     return True
 
@@ -1454,8 +1519,13 @@ def honour_once_product(ds: LeafDataset, registry: StatusRegistry) -> dict | Non
         and registry.get_decon_params(ds.dataset_key) == tag
     ):
         registry.set_decon_params(ds.dataset_key, tag)
-        registry.finish_stage(ds.dataset_key, "deskew", status="done", output_path=str(store))
-    log_once(ds.dataset_key, f"{ds.dataset_key}: {store.name} is a once product ({tag}), left as it is")
+        registry.finish_stage(
+            ds.dataset_key, "deskew", status="done", output_path=str(store)
+        )
+    log_once(
+        ds.dataset_key,
+        f"{ds.dataset_key}: {store.name} is a once product ({tag}), left as it is",
+    )
     return marker
 
 
@@ -1463,7 +1533,9 @@ def once_row_is_current(registry, dataset_key: str) -> bool:
     """A row `honour_once_product` recorded whose store still carries the
     marker. A store released or replaced since falls back to the normal
     provenance check (and its `once:` params then mismatch, so it re-submits)."""
-    if not (registry.get_decon_params(dataset_key) or "").startswith(ONCE_PARAMS_PREFIX):
+    if not (registry.get_decon_params(dataset_key) or "").startswith(
+        ONCE_PARAMS_PREFIX
+    ):
         return False
     out = (registry.get_stage(dataset_key, "deskew") or {}).get("output_path")
     return bool(out) and once_product(Path(out)) is not None
@@ -1517,7 +1589,9 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         # The SSH backfill finished a store after its deskew (e.g. it added the
         # timepoints the live stream missed): the output covers less data than
         # is on disk now, so redo it, and say so on the dashboard meanwhile.
-        log(f"{ds.dataset_key}: backfill completed a store after its deskew -- reprocessing")
+        log(
+            f"{ds.dataset_key}: backfill completed a store after its deskew -- reprocessing"
+        )
         registry.reset_stage(ds.dataset_key, "mip_encode")
 
     existing = registry.get_stage(ds.dataset_key, "deskew")
@@ -1543,7 +1617,10 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
         reason = store_not_ready_reason(store)
         if reason:
             if reason != STILL_ARRIVING:
-                log_once(ds.dataset_key, f"{ds.dataset_key}: not processed -- {store.name} {reason}")
+                log_once(
+                    ds.dataset_key,
+                    f"{ds.dataset_key}: not processed -- {store.name} {reason}",
+                )
             return None
     # Per-channel PSFs from the store names, resolved before the cleanup and
     # the staging below touch anything (the staging copy is the expensive
@@ -1551,7 +1628,9 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     # not necessarily by wavelength: each store is resolved from its own name.
     channel_labels = [_store_channel_label(p.name) for p in ds.channel_zarr_paths]
     try:
-        psf_args = _psf_map_ticket_kwargs(decon_psf, channel_labels) or {"psf_path": decon_psf}
+        psf_args = _psf_map_ticket_kwargs(decon_psf, channel_labels) or {
+            "psf_path": decon_psf
+        }
     except (PsfMapError, FileNotFoundError) as err:
         _fail_deskew_for_psf_map(ds, registry, err)
         return None
@@ -1678,7 +1757,9 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     if ticket_path is None:
         return None
     registry.set_decon_psf(ds.dataset_key, str(decon_psf) if decon_psf else None)
-    registry.set_decon_params(ds.dataset_key, decon_params_fingerprint() if decon_psf else None)
+    registry.set_decon_params(
+        ds.dataset_key, decon_params_fingerprint() if decon_psf else None
+    )
     registry.start_stage(ds.dataset_key, "deskew", ticket_path=str(ticket_path))
     # The MIPs on disk were made from the output this ticket replaces. A
     # `done` row left behind made opym-dashboard report ~450 re-submitted
@@ -1687,7 +1768,9 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     return ticket_path
 
 
-def process_zarr_precropped_dataset(ds: LeafDataset, registry: StatusRegistry) -> Path | None:
+def process_zarr_precropped_dataset(
+    ds: LeafDataset, registry: StatusRegistry
+) -> Path | None:
     """Phase A worker entry point for `KIND_ZARR_PRECROPPED` datasets --
     `process_crop_and_submit`'s counterpart, minus the crop stage (already
     done at capture time). Registers the dataset and submits the deskew
@@ -1732,9 +1815,9 @@ def process_crop_and_submit(
         # ever done -- which hid every re-submission (a decon retune, a
         # finished ticket to collect) behind "already finished".
         tiff_out_dir = derive_paths(ds.master_file, OutputFormat.TIFF_SERIES).output_dir
-        if registry.is_stage_done(ds.dataset_key, "crop_tiff") and _output_looks_present(
-            tiff_out_dir
-        ):
+        if registry.is_stage_done(
+            ds.dataset_key, "crop_tiff"
+        ) and _output_looks_present(tiff_out_dir):
             return submit_deskew_ticket(ds, tiff_out_dir, registry)
 
         top_roi, bot_roi, _signal_flag = detect_rois(ds, registry)

@@ -18,10 +18,23 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from opym.ome_zarr_writer import create_processed_store, level_shapes, write_progress, write_timepoint
+from opym.ome_zarr_writer import (
+    create_processed_store,
+    level_shapes,
+    write_progress,
+    write_timepoint,
+)
 from opym.store import ONCE_CREATED_BY, ONCE_MARKER, once_product, read_progress
 from opym.utils import dsr_shape_zyx
-from test_once_roll import FakeLane, World, _backdate, _start, _state, _tree, backfill_restarted
+from test_once_roll import (
+    FakeLane,
+    World,
+    _backdate,
+    _start,
+    _state,
+    _tree,
+    backfill_restarted,
+)
 
 from backfill import once_roll as roll
 
@@ -35,7 +48,16 @@ class FakeTiff:
 
     kind = "ome-tiff"
 
-    def __init__(self, master: Path, n_t: int, n_c: int, dz: float, raw_zyx, missing=(), crop="pipeline crop"):
+    def __init__(
+        self,
+        master: Path,
+        n_t: int,
+        n_c: int,
+        dz: float,
+        raw_zyx,
+        missing=(),
+        crop="pipeline crop",
+    ):
         self.master = Path(master)
         self.paths = [self.master]
         self.shape_tzyx = (n_t, *raw_zyx)
@@ -96,7 +118,9 @@ def content(grid, t: int, c: int) -> np.ndarray:
     return (v + 100).astype(np.uint16)
 
 
-def legacy_product(std: Path, n_t: int, n_c: int, grid, *, voxel: float = 0.136, seed: int = 7) -> Path:
+def legacy_product(
+    std: Path, n_t: int, n_c: int, grid, *, voxel: float = 0.136, seed: int = 7
+) -> Path:
     """An old product as `viewer_export.write_ome_zarr` left it: multiscales at the root,
     three levels, the content plus noise (a different route of the same data)."""
     import zarr
@@ -105,9 +129,16 @@ def legacy_product(std: Path, n_t: int, n_c: int, grid, *, voxel: float = 0.136,
     root = zarr.open_group(str(std), mode="w")
     datasets = []
     for i, shape in enumerate(level_shapes(n_t, n_c, grid)):
-        root.create_dataset(str(i), shape=shape, chunks=(1, 1, *shape[2:]), dtype="uint16", fill_value=0)
+        root.create_dataset(
+            str(i), shape=shape, chunks=(1, 1, *shape[2:]), dtype="uint16", fill_value=0
+        )
         scale = [1.0, 1.0] + [voxel * 2**i] * 3
-        datasets.append({"path": str(i), "coordinateTransformations": [{"type": "scale", "scale": scale}]})
+        datasets.append(
+            {
+                "path": str(i),
+                "coordinateTransformations": [{"type": "scale", "scale": scale}],
+            }
+        )
     root.attrs["multiscales"] = [{"version": "0.4", "datasets": datasets}]
     rng = np.random.default_rng(seed)
     for t in range(n_t):
@@ -150,7 +181,9 @@ def add_tiff(
         legacy_product(World.std(key), n_t, n_c, grid, voxel=old_voxel)
     if settled:
         _backdate(leaf)
-    w.registry.register_dataset(key, root=str(w.root), leaf_dir=key, master_file=str(master))
+    w.registry.register_dataset(
+        key, root=str(w.root), leaf_dir=key, master_file=str(master)
+    )
     if label:
         w.label(key, label)
     return key
@@ -169,17 +202,35 @@ class TiffLane(FakeLane):
         super().__init__(**kw)
         self.transform = transform or (lambda v: v)
 
-    def run(self, raw_stores, out_store, *, out_root, n_timepoints, gate, on_progress, provenance):
+    def run(
+        self,
+        raw_stores,
+        out_store,
+        *,
+        out_root,
+        n_timepoints,
+        gate,
+        on_progress,
+        provenance,
+    ):
         assert roll.is_tiff_stores(raw_stores)
         src = roll.open_tiff_source(Path(raw_stores[0]), cached=False)
         grid = dsr_shape_zyx(src.shape_tzyx[1:], src.dz_um)
         out, n_c = Path(out_store), src.n_c
         assert out.parent == Path(out_root)
-        self.calls.append({"out": out, "n_t": n_timepoints, "n_c": n_c, "raw": list(raw_stores)})
+        self.calls.append(
+            {"out": out, "n_t": n_timepoints, "n_c": n_c, "raw": list(raw_stores)}
+        )
         if not out.exists():
             create_processed_store(out, n_t=n_timepoints, n_c=n_c, shape_zyx=grid)
-            marker = {"created_by": ONCE_CREATED_BY, "route_version": ROUTE, "n_t_used": n_timepoints}
-            (out / ONCE_MARKER).write_text(json.dumps(dict(marker, provenance=provenance)))
+            marker = {
+                "created_by": ONCE_CREATED_BY,
+                "route_version": ROUTE,
+                "n_t_used": n_timepoints,
+            }
+            (out / ONCE_MARKER).write_text(
+                json.dumps(dict(marker, provenance=provenance))
+            )
             write_progress(out, n_t=n_timepoints, n_c=n_c, done=[], state="running")
         done = {tuple(d) for d in read_progress(out)["done"]}
         for t in range(n_timepoints):
@@ -188,11 +239,25 @@ class TiffLane(FakeLane):
             if not gate(t):
                 return roll.LaneOutcome(complete=False)
             for c in range(n_c):
-                write_timepoint(out, t, c, np.ascontiguousarray(self.transform(content(grid, t, c))))
+                write_timepoint(
+                    out, t, c, np.ascontiguousarray(self.transform(content(grid, t, c)))
+                )
                 done.add((t, c))
-            write_progress(out, n_t=n_timepoints, n_c=n_c, done=sorted(list(d) for d in done), state="running")
+            write_progress(
+                out,
+                n_t=n_timepoints,
+                n_c=n_c,
+                done=sorted(list(d) for d in done),
+                state="running",
+            )
             on_progress(t)
-        write_progress(out, n_t=n_timepoints, n_c=n_c, done=sorted(list(d) for d in done), state="complete")
+        write_progress(
+            out,
+            n_t=n_timepoints,
+            n_c=n_c,
+            done=sorted(list(d) for d in done),
+            state="complete",
+        )
         return roll.LaneOutcome(complete=True)
 
 
@@ -215,11 +280,15 @@ def test_a_tiff_dataset_is_not_claimed_without_its_key(world, tiffs):
     assert not world.tmp(key).exists() and once_product(world.std(key)) is None
     # another key does not claim it either
     other = _start(world, lane, tiff_keys={"/some/other/key"})
-    assert [c.reason for c in roll.scan(other.cfg) if c.key == key] == [roll.TIFF_NOT_KEYED]
+    assert [c.reason for c in roll.scan(other.cfg) if c.key == key] == [
+        roll.TIFF_NOT_KEYED
+    ]
 
 
 @pytest.mark.parametrize("keys", ["own", "*"])
-def test_with_its_key_it_is_claimed_written_verified_checked_and_held(world, tiffs, keys):
+def test_with_its_key_it_is_claimed_written_verified_checked_and_held(
+    world, tiffs, keys
+):
     key = add_tiff(world, tiffs, "DMSO_S1")
     leaf = Path(key)
     lane = TiffLane()
@@ -236,7 +305,10 @@ def test_with_its_key_it_is_claimed_written_verified_checked_and_held(world, tif
     # the check's numbers: in the ledger and in the provenance
     check = json.loads(row["orient_check"])
     assert check["passed"] is True and check["marker_sha1"] == row["marker_sha1"]
-    assert check["r_true_worst"] >= roll.ORIENT_R_MIN and check["margin_worst"] >= roll.ORIENT_MARGIN
+    assert (
+        check["r_true_worst"] >= roll.ORIENT_R_MIN
+        and check["margin_worst"] >= roll.ORIENT_MARGIN
+    )
     assert check["timepoints"] == [0, 1, 2] and len(check["volumes"]) == 3
     assert json.loads(row["provenance"])["orientation_check"] == check
     kinds = [e["kind"] for e in r.ledger.events(key)]
@@ -244,7 +316,9 @@ def test_with_its_key_it_is_claimed_written_verified_checked_and_held(world, tif
     held = next(e for e in r.ledger.events(key) if e["kind"] == "hold_old")
     assert held["note"] == "OPYM_ONCE_TIFF_HOLD" and held["src"] == str(world.prod(key))
     # release-old after the user's word removes it
-    assert r.release_old(key) and _state(r, key) == "done" and not world.prod(key).exists()
+    assert (
+        r.release_old(key) and _state(r, key) == "done" and not world.prod(key).exists()
+    )
 
 
 def test_tiff_hold_off_releases_the_old_product(world, tiffs):
@@ -281,10 +355,16 @@ def test_unlabelled_tiff_is_never_claimed_and_is_listed_in_plan(world, tiffs):
         "unlabelled, step >= 0.4 um (never taken; needs the user's word): 2 datasets "
         f"(1 with an old product grid), 8 volumes, ~{vol_bytes / 1e12:.2f} TB projected"
     ) in text
-    assert "unlabelled, finer or unknown step (never taken; needs the user's word): 1 datasets" in text
+    assert (
+        "unlabelled, finer or unknown step (never taken; needs the user's word): 1 datasets"
+        in text
+    )
     assert "OME-TIFF raw: 4 datasets; OPYM_ONCE_TIFF_KEYS none" in text
     assert f"[keep] {keep}  (1 um, 1 ch x 3 t" in text and roll.TIFF_NOT_KEYED in text
-    assert unl not in text.split("OME-TIFF raw: 4 datasets")[1].split("unlabelled, step")[0]
+    assert (
+        unl
+        not in text.split("OME-TIFF raw: 4 datasets")[1].split("unlabelled, step")[0]
+    )
 
 
 def test_queue_order_tiff_runs_within_its_label_before_unlabelled_zarr(world, tiffs):
@@ -312,7 +392,10 @@ def test_queue_order_tiff_runs_within_its_label_before_unlabelled_zarr(world, ti
     lane = Both()
     r = _start(world, lane, tiff_keys={"*"})
     r.work(until_idle=True)
-    assert lane.order == [f"{Path(k).name}_dsr.ome.zarr" for k in (zarr_keep, tif_keep, tif_inter, zarr_none)]
+    assert lane.order == [
+        f"{Path(k).name}_dsr.ome.zarr"
+        for k in (zarr_keep, tif_keep, tif_inter, zarr_none)
+    ]
     assert [_state(r, k) for k in (zarr_keep, tif_keep, tif_inter, zarr_none)] == [
         "done",
         "hold_old",
@@ -328,15 +411,32 @@ def test_a_tiff_dataset_follows_the_zarr_rules(world, tiffs):
     arriving = add_tiff(world, tiffs, "Arriving", settled=False)
     noold = add_tiff(world, tiffs, "NoOld", old=False)
     refused = add_tiff(world, tiffs, "Refused")
-    tiffs.refuse[str(master_of(refused))] = "both a processing log and petakit_settings.json"
+    tiffs.refuse[str(master_of(refused))] = (
+        "both a processing log and petakit_settings.json"
+    )
     deleted = add_tiff(world, tiffs, "Deleted", label="delete")
     got = {c.key: c for c in roll.scan(world.cfg(tiff_keys={"*"}))}
     assert got[fine].reason.startswith("finer step (0.3 um")
-    assert got[gap].reason.startswith("gap inside the prefix") and "t=1 missing" in got[gap].reason
-    assert got[short].reason is None and (got[short].n_t_used, got[short].n_t_declared) == (3, 4)
-    assert got[arriving].reason.startswith("waiting:") and "written" in got[arriving].reason
-    assert got[noold].reason == f"{roll.TIFF_SKIP}: no old product to check the orientation against"
-    assert got[refused].reason == f"{roll.TIFF_SKIP} refused: both a processing log and petakit_settings.json"
+    assert (
+        got[gap].reason.startswith("gap inside the prefix")
+        and "t=1 missing" in got[gap].reason
+    )
+    assert got[short].reason is None and (
+        got[short].n_t_used,
+        got[short].n_t_declared,
+    ) == (3, 4)
+    assert (
+        got[arriving].reason.startswith("waiting:")
+        and "written" in got[arriving].reason
+    )
+    assert (
+        got[noold].reason
+        == f"{roll.TIFF_SKIP}: no old product to check the orientation against"
+    )
+    assert (
+        got[refused].reason
+        == f"{roll.TIFF_SKIP} refused: both a processing log and petakit_settings.json"
+    )
     assert got[deleted].reason == "delete" and got[deleted].raw_kind == roll.RAW_TIFF
     # the short one would lack a timepoint the old product holds: written, never swapped
     out = io.StringIO()
@@ -353,7 +453,10 @@ def test_a_grid_mismatch_is_skipped(world, tiffs, what):
     kw = {
         "shape": {"old_grid": (grid[0], grid[1], grid[2] - 9)},
         "voxel": {"old_voxel": 0.1},
-        "hand crop": {"old_grid": (grid[0] - 2, grid[1] + 6, grid[2]), "crop": "matlab hand crop"},
+        "hand crop": {
+            "old_grid": (grid[0] - 2, grid[1] + 6, grid[2]),
+            "crop": "matlab hand crop",
+        },
     }[what]
     key = add_tiff(world, tiffs, "Grid", **kw)
     lane = TiffLane()
@@ -365,7 +468,9 @@ def test_a_grid_mismatch_is_skipped(world, tiffs, what):
     assert lane.calls == [] and not world.tmp(key).exists()
     out = io.StringIO()
     roll.plan(world.cfg(tiff_keys={key}), out=out, systemctl=backfill_restarted)
-    assert f"[keep] {key}" in out.getvalue() and roll.GRID_SKIP in out.getvalue()  # listed
+    assert (
+        f"[keep] {key}" in out.getvalue() and roll.GRID_SKIP in out.getvalue()
+    )  # listed
     if what == "hand crop":
         assert "matlab hand crop" in row["reason"]
 
@@ -375,7 +480,10 @@ def test_a_hand_crop_on_the_old_grid_is_claimed(world, tiffs):
     r = _start(world, TiffLane(), tiff_keys={key})
     out = io.StringIO()
     roll.plan(r.cfg, out=out, systemctl=backfill_restarted)
-    assert "OME-TIFF raw (matlab hand crop)" in out.getvalue() and "check   orientation against" in out.getvalue()
+    assert (
+        "OME-TIFF raw (matlab hand crop)" in out.getvalue()
+        and "check   orientation against" in out.getvalue()
+    )
     r.work(until_idle=True)
     assert _state(r, key) == "hold_old"
 
@@ -388,7 +496,9 @@ def _product(path: Path, grid, transform=None) -> Path:
     transform = transform or (lambda v: v)
     create_processed_store(path, n_t=3, n_c=1, shape_zyx=grid)
     for t in range(3):
-        write_timepoint(path, t, 0, np.ascontiguousarray(transform(content(grid, t, 0))))
+        write_timepoint(
+            path, t, 0, np.ascontiguousarray(transform(content(grid, t, 0)))
+        )
     return path
 
 
@@ -396,7 +506,9 @@ def _product(path: Path, grid, transform=None) -> Path:
     "flaw",
     [None, "ymirror", "zmirror", "transpose"],
 )
-def test_the_orientation_check_passes_a_correct_product_and_fails_a_mirror_or_transpose(tmp_path, tiffs, flaw):
+def test_the_orientation_check_passes_a_correct_product_and_fails_a_mirror_or_transpose(
+    tmp_path, tiffs, flaw
+):
     grid = (16, 32, 32)  # square in y, x so a transposed product fits the grid
     old = legacy_product(tmp_path / "old.ome.zarr", 3, 1, grid)
     transform = {
@@ -413,26 +525,43 @@ def test_the_orientation_check_passes_a_correct_product_and_fails_a_mirror_or_tr
         assert all(v["shift_zyx"] == [0, 0, 0] for v in res["volumes"])
     else:
         assert res["passed"] is False, res["summary"]
-        assert res["r_true_worst"] < roll.ORIENT_R_MIN  # the wrong product does not match
-        own = {"ymirror": "r_ymirror", "zmirror": "r_zmirror", "transpose": "r_transpose"}[flaw]
-        assert all(v[own] > 0.9 for v in res["volumes"])  # undoing the flaw matches again
+        assert (
+            res["r_true_worst"] < roll.ORIENT_R_MIN
+        )  # the wrong product does not match
+        own = {
+            "ymirror": "r_ymirror",
+            "zmirror": "r_zmirror",
+            "transpose": "r_transpose",
+        }[flaw]
+        assert all(
+            v[own] > 0.9 for v in res["volumes"]
+        )  # undoing the flaw matches again
 
 
-def test_the_orientation_check_refuses_other_grids_and_empty_old_products(tmp_path, tiffs):
+def test_the_orientation_check_refuses_other_grids_and_empty_old_products(
+    tmp_path, tiffs
+):
     old = legacy_product(tmp_path / "old.ome.zarr", 3, 1, (16, 32, 32))
     new = _product(tmp_path / "new.ome.zarr", (16, 32, 30))
     res = roll.orientation_check(new, old, 3)
-    assert res["passed"] is False and "no pyramid level 0 of the same shape" in res["summary"]
+    assert (
+        res["passed"] is False
+        and "no pyramid level 0 of the same shape" in res["summary"]
+    )
     assert roll.orientation_check(new, old, 0)["passed"] is False
 
 
-def test_a_mirrored_product_is_held_never_swapped_and_retry_holds_it_again(world, tiffs):
+def test_a_mirrored_product_is_held_never_swapped_and_retry_holds_it_again(
+    world, tiffs
+):
     key = add_tiff(world, tiffs, "Mirrored")
     old_tree = _tree(world.std(key))
     r = _start(world, TiffLane(transform=lambda v: v[:, ::-1, :]), tiff_keys={key})
     r.work(until_idle=True)
     row = r.ledger.get(key)
-    assert row["state"] == "held" and row["reason"].startswith(roll.ORIENT_HELD + ": r_true ")
+    assert row["state"] == "held" and row["reason"].startswith(
+        roll.ORIENT_HELD + ": r_true "
+    )
     assert row["failed_state"] == "written"
     check = json.loads(row["orient_check"])
     assert check["passed"] is False and check["r_true_worst"] < roll.ORIENT_R_MIN
@@ -449,20 +578,34 @@ def test_a_mirrored_product_is_held_never_swapped_and_retry_holds_it_again(world
     assert _state(r, key) == "held" and _renames(r, key) == []
 
 
-def test_a_pass_is_not_recomputed_but_a_changed_marker_is_checked_again(world, tiffs, monkeypatch):
+def test_a_pass_is_not_recomputed_but_a_changed_marker_is_checked_again(
+    world, tiffs, monkeypatch
+):
     key = add_tiff(world, tiffs, "Again")
     r = _start(world, TiffLane(), tiff_keys={key}, swap=False)  # stops at written
     r.work(until_idle=True)
-    assert _state(r, key) == "written" and json.loads(r.ledger.get(key)["orient_check"])["passed"]
+    assert (
+        _state(r, key) == "written"
+        and json.loads(r.ledger.get(key)["orient_check"])["passed"]
+    )
     calls = []
     real = roll.orientation_check
-    monkeypatch.setattr(roll, "orientation_check", lambda *a: calls.append(a) or real(*a))
+    monkeypatch.setattr(
+        roll, "orientation_check", lambda *a: calls.append(a) or real(*a)
+    )
     r.cfg.swap = True
     r.work(until_idle=True)
-    assert _state(r, key) == "hold_old" and calls == []  # the pass for this marker stands
+    assert (
+        _state(r, key) == "hold_old" and calls == []
+    )  # the pass for this marker stands
     # a recorded pass for another marker does not count
     row = r.ledger.get(key)
-    assert r._orientation_ok(dict(row, marker_sha1="other"), world.std(key), world.prod(key)) is True
+    assert (
+        r._orientation_ok(
+            dict(row, marker_sha1="other"), world.std(key), world.prod(key)
+        )
+        is True
+    )
     assert len(calls) == 1
 
 
@@ -495,13 +638,29 @@ def test_prod_lane_passes_the_tiff_source_and_closes_it(tmp_path, monkeypatch):
     lane = roll.ProdLane(psf)
     lane._loaded = ("psf", "decon")
     out = lane.run(
-        [str(master)], tmp_path / "o", out_root=tmp_path, n_timepoints=2, gate=None, on_progress=None, provenance={}
+        [str(master)],
+        tmp_path / "o",
+        out_root=tmp_path,
+        n_timepoints=2,
+        gate=None,
+        on_progress=None,
+        provenance={},
     )
     assert out.complete and got["raw"] is src and got["device"] == "cuda"
-    assert opened == [(master, False)] and src.closed  # opened fresh in the worker, closed after
+    assert (
+        opened == [(master, False)] and src.closed
+    )  # opened fresh in the worker, closed after
     got.clear()
     zarr_stores = ["a.ome.zarr", "b.ome.zarr"]
-    lane.run(zarr_stores, tmp_path / "o", out_root=tmp_path, n_timepoints=1, gate=None, on_progress=None, provenance={})
+    lane.run(
+        zarr_stores,
+        tmp_path / "o",
+        out_root=tmp_path,
+        n_timepoints=1,
+        gate=None,
+        on_progress=None,
+        provenance={},
+    )
     assert got["raw"] == ["a.ome.zarr", "b.ome.zarr"] and len(opened) == 1
 
 
@@ -517,7 +676,11 @@ def test_a_tiff_refusal_in_the_lane_fails_the_dataset(world, tiffs):
     r = _start(world, Refusing(), tiff_keys={key})
     r.work(until_idle=True)
     row = r.ledger.get(key)
-    assert row["state"] == "failed" and row["error"].startswith("lane refused") and row["attempts"] == 0
+    assert (
+        row["state"] == "failed"
+        and row["error"].startswith("lane refused")
+        and row["attempts"] == 0
+    )
 
 
 def test_open_tiff_source_caches_per_master_until_it_changes(tmp_path, monkeypatch):
@@ -536,25 +699,38 @@ def test_open_tiff_source_caches_per_master_until_it_changes(tmp_path, monkeypat
     monkeypatch.setattr(dealias_tiff, "open_tiff_raw", fake_open)
     monkeypatch.setattr(roll, "_TIFF_SOURCES", {})
     first = roll.open_tiff_source(master)
-    assert roll.open_tiff_source(master) is first and first == ["source", "1"] and len(calls) == 1
+    assert (
+        roll.open_tiff_source(master) is first
+        and first == ["source", "1"]
+        and len(calls) == 1
+    )
     st = master.stat()
     os.utime(master, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))  # the master changed
     for _ in range(2):  # the refusal is cached too
         with pytest.raises(dealias_tiff.TiffRefused, match="ambiguous crop"):
             roll.open_tiff_source(master)
     assert len(calls) == 2
-    assert roll.open_tiff_source(master, cached=False) == ["source", "3"]  # the worker's own open
+    assert roll.open_tiff_source(master, cached=False) == [
+        "source",
+        "3",
+    ]  # the worker's own open
 
 
 def test_config_reads_the_tiff_variables(monkeypatch):
     monkeypatch.delenv("OPYM_ONCE_TIFF_KEYS", raising=False)
     monkeypatch.delenv("OPYM_ONCE_TIFF_HOLD", raising=False)
     cfg = roll.Config.from_env()
-    assert cfg.tiff_keys == set() and cfg.tiff_hold is True and not cfg.tiff_claimed("/a")
+    assert (
+        cfg.tiff_keys == set() and cfg.tiff_hold is True and not cfg.tiff_claimed("/a")
+    )
     monkeypatch.setenv("OPYM_ONCE_TIFF_KEYS", "/a, /b")
     monkeypatch.setenv("OPYM_ONCE_TIFF_HOLD", "0")
     cfg = roll.Config.from_env()
-    assert cfg.tiff_keys == {"/a", "/b"} and cfg.tiff_hold is False and cfg.tiff_claimed("/b")
+    assert (
+        cfg.tiff_keys == {"/a", "/b"}
+        and cfg.tiff_hold is False
+        and cfg.tiff_claimed("/b")
+    )
     monkeypatch.setenv("OPYM_ONCE_TIFF_KEYS", "*")
     assert roll.Config.from_env().tiff_claimed("/anything")
 
@@ -564,7 +740,9 @@ def test_ledger_gains_the_tiff_columns(tmp_path):
 
     path = tmp_path / "ledger.sqlite3"
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE datasets (key TEXT PRIMARY KEY, leaf TEXT NOT NULL, state TEXT NOT NULL)")
+    con.execute(
+        "CREATE TABLE datasets (key TEXT PRIMARY KEY, leaf TEXT NOT NULL, state TEXT NOT NULL)"
+    )
     con.commit()
     con.close()
     cols = {r[1] for r in roll.Ledger(path).conn.execute("PRAGMA table_info(datasets)")}

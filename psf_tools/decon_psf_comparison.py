@@ -43,7 +43,9 @@ def _wait_for_tickets(tickets, label):
     start_time = time.time()
     while True:
         elapsed = int(time.time() - start_time)
-        completed = sum(1 for t, _ in tickets if (BASE_DIR / "completed" / t.name).exists())
+        completed = sum(
+            1 for t, _ in tickets if (BASE_DIR / "completed" / t.name).exists()
+        )
         failed = sum(1 for t, _ in tickets if (BASE_DIR / "failed" / t.name).exists())
         sys.stdout.write(
             f"\r{label} elapsed: {elapsed}s | Completed: {completed}/{len(tickets)} "
@@ -59,8 +61,15 @@ def _wait_for_tickets(tickets, label):
         time.sleep(2)
 
 
-def run_comparison(target_dir, psf_candidates, iterations=25, rl_method="simplified",
-                    sheet_angle_deg=60.0, z_step_um=0.3, dz_psf=0.1):
+def run_comparison(
+    target_dir,
+    psf_candidates,
+    iterations=25,
+    rl_method="simplified",
+    sheet_angle_deg=60.0,
+    z_step_um=0.3,
+    dz_psf=0.1,
+):
     """``psf_candidates``: dict of {label: psf_path}, e.g.
     {"old_master": ..., "workstream1": ..., "workstream2": ...}."""
     target_dir = Path(target_dir)
@@ -85,7 +94,9 @@ def run_comparison(target_dir, psf_candidates, iterations=25, rl_method="simplif
         decon_tickets.append((ticket, result_dir))
         time.sleep(0.005)  # guarantee unique ticket-file timestamps
 
-    print(f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: {list(psf_candidates)}")
+    print(
+        f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: {list(psf_candidates)}"
+    )
     if not _wait_for_tickets(decon_tickets, "Decon"):
         return
 
@@ -111,12 +122,17 @@ def run_comparison(target_dir, psf_candidates, iterations=25, rl_method="simplif
 
 
 def _build_arg_parser():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument(
-        "--psf", action="append", nargs=2, metavar=("LABEL", "PATH"),
-        required=True, dest="psf_candidates",
+        "--psf",
+        action="append",
+        nargs=2,
+        metavar=("LABEL", "PATH"),
+        required=True,
+        dest="psf_candidates",
         help="Repeatable: --psf old_master /path/a.tif --psf workstream2 /path/b.tif",
     )
     parser.add_argument("--iterations", type=int, default=25)
@@ -130,9 +146,12 @@ def main(argv=None):
     args = _build_arg_parser().parse_args(argv)
     psf_candidates = {label: path for label, path in args.psf_candidates}
     run_comparison(
-        args.target_dir, psf_candidates,
-        iterations=args.iterations, rl_method=args.rl_method,
-        sheet_angle_deg=args.sheet_angle_deg, z_step_um=args.z_step_um,
+        args.target_dir,
+        psf_candidates,
+        iterations=args.iterations,
+        rl_method=args.rl_method,
+        sheet_angle_deg=args.sheet_angle_deg,
+        z_step_um=args.z_step_um,
     )
 
 

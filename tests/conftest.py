@@ -14,7 +14,9 @@ import pytest
 # fixture is too late for it. Always override, never setdefault.
 _SESSION_TMP = tempfile.mkdtemp(prefix="bioimaging-tests-")
 atexit.register(shutil.rmtree, _SESSION_TMP, ignore_errors=True)
-os.environ["OPYM_BACKFILL_REGISTRY_PATH"] = os.path.join(_SESSION_TMP, "registry.sqlite3")
+os.environ["OPYM_BACKFILL_REGISTRY_PATH"] = os.path.join(
+    _SESSION_TMP, "registry.sqlite3"
+)
 os.environ["PETAKIT_JOBS_DIR"] = os.path.join(_SESSION_TMP, "petakit_jobs")
 
 import backfill.cli  # noqa: E402  (must come after the environment is set)
@@ -74,10 +76,17 @@ def _forbid_production_jobs_dir(monkeypatch):
     # Path.mkdir -> os.mkdir; Path.open/write_text/write_bytes -> io.open (same object as
     # builtins.open, but patched by name in both places); atomic ticket writes end in os.replace.
     for owner, name in (
-        (os, "mkdir"), (os, "makedirs"), (os, "open"), (os, "replace"), (os, "rename"),
-        (io, "open"), (builtins, "open"),
+        (os, "mkdir"),
+        (os, "makedirs"),
+        (os, "open"),
+        (os, "replace"),
+        (os, "rename"),
+        (io, "open"),
+        (builtins, "open"),
     ):
-        monkeypatch.setattr(owner, name, _guarded(getattr(owner, name), f"{owner.__name__}.{name}"))
+        monkeypatch.setattr(
+            owner, name, _guarded(getattr(owner, name), f"{owner.__name__}.{name}")
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -96,12 +105,18 @@ def _redirect_petakit_queue_dir(tmp_path, monkeypatch):
             continue
         if fn.__defaults__ and original in fn.__defaults__:
             monkeypatch.setattr(
-                fn, "__defaults__", tuple(redirected if d == original else d for d in fn.__defaults__)
+                fn,
+                "__defaults__",
+                tuple(redirected if d == original else d for d in fn.__defaults__),
             )
         if fn.__kwdefaults__ and original in fn.__kwdefaults__.values():
             monkeypatch.setattr(
-                fn, "__kwdefaults__",
-                {k: (redirected if v == original else v) for k, v in fn.__kwdefaults__.items()},
+                fn,
+                "__kwdefaults__",
+                {
+                    k: (redirected if v == original else v)
+                    for k, v in fn.__kwdefaults__.items()
+                },
             )
 
 
