@@ -10,9 +10,10 @@ and its z-step are required arguments (OR-04: the old 20260622 default was super
 """
 
 import argparse
-import time
 import sys
+import time
 from pathlib import Path
+
 from opym import lanes
 from opym.petakit import submit_remote_decon_job, submit_remote_deskew_job
 
@@ -96,7 +97,7 @@ def main(psf_path, dz_psf):
         sys.stdout.flush()
 
         if failed > 0:
-            print(f"\n❌ Decon jobs started failing. Check logs for details.")
+            print("\n❌ Decon jobs started failing. Check logs for details.")
             break
 
         if completed == len(decon_tickets):
@@ -145,7 +146,7 @@ def main(psf_path, dz_psf):
         sys.stdout.flush()
 
         if failed > 0:
-            print(f"\n❌ Deskew jobs started failing. Check logs for details.")
+            print("\n❌ Deskew jobs started failing. Check logs for details.")
             break
 
         if completed == len(deskew_tickets):

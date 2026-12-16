@@ -13,78 +13,32 @@ GPU, no real data.
 from __future__ import annotations
 
 import json
+import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import tifffile
-import zarr
-
+from conftest import _make_4d_store
+from opym.decon_config import DECON_WIENER_ALPHA
 from opym.discovery import KIND_ZARR_PRECROPPED
 from opym.registry import StatusRegistry
 from opym.testing.stream import LOCK_NAME, MARKER_FORMAT, MARKER_NAME
+from opym.utils import orient_zyx_for_decon_tiff
+
 from backfill.pipeline import (
+    _zarr_store_is_ready,
     build_decon_staging_dir,
     build_zarr_pyramid_mirror,
     dsr_dir_name_for,
     dsr_output_dir,
     resolve_decon_psf,
+    store_has_completion_marker,
+    store_newest_mtime,
 )
-from opym.utils import orient_zyx_for_decon_tiff
-
-
-def _make_4d_store(path: Path, data: np.ndarray) -> Path:
-    """Minimal stand-in for a pymmcore MDA store: pixels under `p0/`, with
-    the multiscales metadata `_read_ome_zarr_dataset_path` reads."""
-    root = zarr.open(str(path), mode="w")
-    # `dimension_separator="/"` matches what the real pymmcore writer emits
-    # (verified against a live store's .zarray), which is what makes each
-    # timepoint a directory `p0/<t>/` -- the thing both this staging step and
-    # `build_zarr_pyramid_mirror` use to tell a WRITTEN timepoint from one the
-    # store merely declares. With `fill_value: 0`, an unwritten timepoint
-    # would otherwise read back as silent zeros.
-    arr = root.create_dataset(
-        "p0",
-        shape=data.shape,
-        chunks=(1, 1) + data.shape[2:],
-        dtype=data.dtype,
-        dimension_separator="/",
-    )
-    arr[:] = data
-    root.attrs["multiscales"] = [
-        {
-            "axes": [{"name": n} for n in "tzyx"],
-            "datasets": [
-                {
-                    "path": "p0",
-                    "coordinateTransformations": [
-                        {"type": "scale", "scale": [1, 1, 1, 1]}
-                    ],
-                }
-            ],
-        }
-    ]
-    return path
-
-
-@pytest.fixture
-def two_channel_store(tmp_path):
-    """2 channels x 3 timepoints, with 3 distinct spatial extents so a wrong
-    permutation cannot coincidentally pass."""
-    nt, nz, ny_tilted, nx_coverslip = 3, 7, 5, 11
-    stores, volumes = [], {}
-    rng = np.random.default_rng(0)
-    for c in range(2):
-        data = rng.integers(
-            0, 4000, size=(nt, nz, ny_tilted, nx_coverslip), dtype=np.uint16
-        )
-        p = _make_4d_store(tmp_path / f"cell_001_ch{c}.ome.zarr", data)
-        stores.append(p)
-        volumes[c] = data
-    return tuple(stores), volumes, tmp_path
 
 
 def test_staged_frames_are_oriented_for_decon(two_channel_store):
@@ -425,7 +379,7 @@ class _FakeRegistry(StatusRegistry):
             "status": status,
             "ticket_path": ticket_path,
             "output_path": output_path,
-            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": datetime.now(UTC).isoformat(),
             "error_message": error,
         }
 
@@ -536,7 +490,7 @@ def test_a_parameter_retune_clears_decon_output_from_the_previous_settings(
         "crashes the re-run in rmdirs, and any surviving decon frame is "
         "silently reused instead of recomputed"
     )
-    assert submitted["wiener_alpha"] == pipeline.DECON_WIENER_ALPHA
+    assert submitted["wiener_alpha"] == DECON_WIENER_ALPHA
     assert registry.get_decon_params("k") == pipeline.decon_params_fingerprint()
 
 
@@ -1069,7 +1023,7 @@ def test_a_store_backfilled_before_its_deskew_is_left_alone(
     )
     _, _, tmp_path = two_channel_store
     _deskewed_with_current_settings(
-        registry, pipeline, tmp_path / "psf.tif", datetime.now(timezone.utc).isoformat()
+        registry, pipeline, tmp_path / "psf.tif", datetime.now(UTC).isoformat()
     )
     _mark_backfilled(ds.channel_zarr_paths[0], time.time() - 3600)
 
@@ -1083,9 +1037,6 @@ def test_a_store_backfilled_before_its_deskew_is_left_alone(
 # it. Chunks that had not landed read back as fill_value 0, so the staged frames, the
 # eroded mask built from the first of them, and all decon output were zeros, recorded
 # `done`. write_decon_staged_tiff then kept those frames on every later run.
-import os
-
-from backfill.pipeline import _zarr_store_is_ready, store_newest_mtime
 
 
 def _age(store: Path, seconds: float) -> None:
@@ -1162,7 +1113,6 @@ def test_frame_staged_after_the_source_settled_is_kept(two_channel_store):
 
 
 # ---- a store the SSH backfill finished carries an explicit completion marker ----------------
-from backfill.pipeline import store_has_completion_marker
 
 
 def _mark(store: Path, **kw) -> None:

@@ -26,10 +26,10 @@ from pathlib import Path
 from opym import lanes
 from opym.decon_config import decon_params_fingerprint
 from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset, discover_leaf_datasets
+from opym.ome_zarr_writer import mip_stacks
 from opym.petakit import resolve_deskew_working_dir
 from opym.registry import MAX_STAGE_FAILURES, StatusRegistry
 from opym.registry import registry_path as opym_registry_path
-from opym.ome_zarr_writer import mip_stacks
 from opym.store import mip_movies_dir, viewer_store_path
 from opym.utils import resolve_output_base, sanitize_filename
 
@@ -37,12 +37,10 @@ from backfill.log import forget, log, log_once
 from backfill.mip_movie import (
     build_mip_movies_for_dataset,
     build_mip_movies_from_stacks,
-    build_poster_from_frames,
     build_poster_for_zarr_dataset,
+    build_poster_from_frames,
     find_mip_files,
 )
-from backfill.tickets import finished_ticket_fingerprint, ticket_lost, ticket_resolved
-from backfill.viewer_export import OUTPUT_FORMATS, channel_label, export_for_viewers
 from backfill.pipeline import (
     Z_STEP_GUARD_PREFIX,
     dataset_declared_timepoints,
@@ -63,6 +61,8 @@ from backfill.pipeline import (
     superseded_copies,
     zarr_deskew_data_dir,
 )
+from backfill.tickets import finished_ticket_fingerprint, ticket_lost, ticket_resolved
+from backfill.viewer_export import OUTPUT_FORMATS, channel_label, export_for_viewers
 
 # tests/test_psf_map_unset_golden.py (a pinned contract) reaches it by this name.
 _finished_ticket_fingerprint = finished_ticket_fingerprint

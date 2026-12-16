@@ -114,9 +114,9 @@ def load_pinned(path: Path) -> list[str]:
     if not path.exists():
         return []
     return [
-        l.strip()
-        for l in path.read_text().splitlines()
-        if l.strip() and not l.startswith("#")
+        line.strip()
+        for line in path.read_text().splitlines()
+        if line.strip() and not line.startswith("#")
     ]
 
 

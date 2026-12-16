@@ -1,7 +1,6 @@
 """decon_v2_cohort / decon_v2_trial per-cell specs: the cohort table, the interpolation chosen by the control gate, which frames N2V trains on."""
 
 import json
-from pathlib import Path
 
 import pytest
 

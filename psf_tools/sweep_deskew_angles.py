@@ -17,19 +17,18 @@ file without a `spacing` tag cannot say it).
 """
 
 import argparse
-import tifffile
-import zarr
-import time
-import numpy as np
 from pathlib import Path
 
+import numpy as np
+import tifffile
+import zarr
+from opym import lanes
 from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step
 from opym.petakit import submit_pipeline_job, wait_for_job
 from opym.roi_detect import auto_detect_rois
 from opym.utils import orient_zyx_for_dsr
 
 from psf_tools._sweep_common import submit_admitted
-from opym import lanes
 
 target_path = Path(
     "/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0.ome.tif"

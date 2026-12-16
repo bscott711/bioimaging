@@ -37,12 +37,13 @@ import tifffile
 # The OME-Zarr layout (voxel size, pyramid, chunking, NGFF attrs) lives in
 # opym.ome_zarr_writer, shared with the live lane, which writes the same store
 # timepoint by timepoint during acquisition; see export_for_viewers.
-from opym import ome_zarr_writer  # noqa: E402
-from opym.ome_zarr_writer import DSR_VOXEL_UM, PYRAMID_LEVELS  # noqa: E402,F401
-from opym.store import dsr_store_name, image_group  # noqa: E402
-from opym.stream.live import channel_label as live_channel_label  # noqa: E402
-
-from opym import timeline  # noqa: E402
+from opym import (
+    ome_zarr_writer,
+    timeline,
+)
+from opym.ome_zarr_writer import DSR_VOXEL_UM, PYRAMID_LEVELS
+from opym.store import dsr_store_name, image_group
+from opym.stream.live import channel_label as live_channel_label
 
 try:
     from opym.store import once_product

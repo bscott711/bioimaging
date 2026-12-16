@@ -1,9 +1,10 @@
+import shutil
+import time
+from pathlib import Path
+
+import numpy as np
 import tifffile
 import zarr
-import numpy as np
-from pathlib import Path
-import time
-import shutil
 
 # --- CONFIGURATION ---
 src = "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/20260402_py_FLM_2XFyve_mSca_mem_NG/cell_2/cell_MMStack_Pos0.ome.tif"
@@ -62,7 +63,7 @@ def get_dir_size(path):
     return sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file()) / 1e9
 
 
-print(f"\n[3/4] Storage Footprint:")
+print("\n[3/4] Storage Footprint:")
 print(f"Uncompressed Size: {get_dir_size(dst_uncomp):.2f} GB")
 print(f"Blosc-LZ4 Size:    {get_dir_size(dst_blosc):.2f} GB")
 
@@ -70,7 +71,7 @@ print(f"Blosc-LZ4 Size:    {get_dir_size(dst_blosc):.2f} GB")
 roi_y = slice(219, 795)
 roi_x = slice(647, 1799)
 
-print(f"\n[4/4] Benchmarking Read Speed (Cropped ROI)...")
+print("\n[4/4] Benchmarking Read Speed (Cropped ROI)...")
 for label, path in [("Uncompressed", dst_uncomp), ("Blosc-LZ4", dst_blosc)]:
     z = zarr.open(path, mode="r")
 

@@ -1,4 +1,5 @@
-import json, sys
+import json
+import sys
 
 S = sys.argv[1]
 t = open(S + "/notebook.tmpl.html").read()

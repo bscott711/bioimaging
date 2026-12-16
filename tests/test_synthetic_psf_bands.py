@@ -157,9 +157,12 @@ def test_cli_defaults_to_radians_and_accepts_opd(tmp_path):
     d = json.loads((tmp_path / "default" / "set_summary.json").read_text())
     o = json.loads((tmp_path / "opd" / "set_summary.json").read_text())
     assert d["zern_scaling"] == "radians" and o["zern_scaling"] == "opd"
-    z405 = lambda out: json.loads(
-        next((tmp_path / out).glob("syn_ex405_*.json")).read_text()
-    )["model"]["zern"]["4"]
+
+    def z405(out):
+        return json.loads(next((tmp_path / out).glob("syn_ex405_*.json")).read_text())[
+            "model"
+        ]["zern"]["4"]
+
     assert z405("default") == pytest.approx(FIT_20261204["z4"], abs=1e-3)
     assert z405("opd") == pytest.approx(FIT_20261204["z4"] * 0.517 / 0.450, abs=1e-3)
 

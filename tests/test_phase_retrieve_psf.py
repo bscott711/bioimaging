@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from psf_tools.phase_retrieve_psf import (
+    PhaseRetrievalResult,
     PSFModelParams,
     _pupil_polar_grid,
     _read_dz_from_tif,
@@ -12,7 +13,6 @@ from psf_tools.phase_retrieve_psf import (
     retrieve_pupil_phase,
     simulate_psf_from_pupil,
     zernike_noll,
-    PhaseRetrievalResult,
 )
 
 # retrieve_pupil_phase is deprecated (PSF-05); these tests exercise it on purpose.

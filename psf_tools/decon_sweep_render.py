@@ -27,7 +27,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from psf_tools.decon_sweep_report import CHANNELS, CHANNEL_LABELS, run
+from psf_tools.decon_sweep_report import CHANNEL_LABELS, CHANNELS, run
 
 ZOOM_SIZE = 256
 

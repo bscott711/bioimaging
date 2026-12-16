@@ -1,11 +1,11 @@
+import re
 import sys
-import zarr
+from collections import defaultdict
+from pathlib import Path
+
 import dask.array as da
 import tifffile
-from pathlib import Path
-import re
-from collections import defaultdict
-import numpy as np
+import zarr
 
 
 def main():

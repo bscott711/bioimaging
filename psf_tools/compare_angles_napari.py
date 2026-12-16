@@ -1,10 +1,9 @@
-import napari
-import tifffile
-import zarr
-import numpy as np
 from pathlib import Path
+
+import napari
+import numpy as np
+import zarr
 from magicgui import magicgui
-from scipy.ndimage import center_of_mass
 
 sweep_dir_rotate = Path(
     "/mmfs1/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/cell/cell_MMStack_Pos0/Decon/AngleSweep"
@@ -16,7 +15,7 @@ def get_angles(*args, **kwargs):
     for d in sweep_dir_rotate.glob("Angle_*"):
         try:
             angles.add(float(d.name.split("_")[1]))
-        except:
+        except ValueError:
             pass
     return sorted(list(angles)) if angles else [28.0]
 
@@ -41,7 +40,7 @@ def overlay_angles(angle_1: float, angle_2: float, angle_3: float):
     files_3 = list(dir_3.glob("*.zarr"))
 
     if not files_1 or not files_2 or not files_3:
-        print(f"Error: Missing DSR data for one of the selected angles.")
+        print("Error: Missing DSR data for one of the selected angles.")
         return
 
     print(f"Loading Angle {angle_1}...")
@@ -72,7 +71,7 @@ def overlay_angles(angle_1: float, angle_2: float, angle_3: float):
     com_3 = fast_com(data_3)
 
     # Add layer 1 (Magenta)
-    layer_1 = viewer.add_image(
+    viewer.add_image(
         data_1,
         name=f"Angle {angle_1}",
         colormap="magenta",

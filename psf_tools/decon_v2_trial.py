@@ -28,10 +28,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import opym
 import tifffile
 import zarr
-
-import opym
 from opym.decon_config import (
     DECON_DAMP_FACTOR,
     DECON_EDGE_EROSION,

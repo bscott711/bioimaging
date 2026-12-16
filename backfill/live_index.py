@@ -44,8 +44,8 @@ from opym.ome_zarr_writer import (
     read_progress,
 )
 from opym.registry import StatusRegistry
-from opym.stream.live import LIVE_LATEST_NAME, live_status_is_fresh, read_live_status
 from opym.store import leaf_for_store, mip_movies_dir
+from opym.stream.live import LIVE_LATEST_NAME, live_status_is_fresh, read_live_status
 from opym.utils import resolve_output_base
 
 from backfill.cli import MIP_ENCODE_LOCK, _run_mip_encode

@@ -1,7 +1,6 @@
 """decon_v2_trial: where the driver puts each arm's output, and what the variants file says."""
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -167,7 +166,6 @@ def test_floor_stage_writes_in_the_staged_layout_and_keeps_the_shape(ws):
 def test_production_arm_is_the_production_config():
     from opym.decon_config import (
         DECON_DAMP_FACTOR,
-        DECON_EDGE_EROSION,
         DECON_WIENER_ALPHA,
     )
 

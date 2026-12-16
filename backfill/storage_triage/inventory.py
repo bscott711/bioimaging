@@ -297,9 +297,10 @@ def scan_all(
 
     def work(r):
         others = {
-            l
-            for l in leafs
-            if l != r["leaf_dir"] and l.startswith(r["leaf_dir"].rstrip("/") + "/")
+            leaf
+            for leaf in leafs
+            if leaf != r["leaf_dir"]
+            and leaf.startswith(r["leaf_dir"].rstrip("/") + "/")
         }
         return r, scan_dataset(r, mirror_root, others)
 

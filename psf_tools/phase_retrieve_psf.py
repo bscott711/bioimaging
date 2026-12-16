@@ -31,7 +31,7 @@ Run as a script: ``uv run python -m psf_tools.phase_retrieve_psf --help``
 import argparse
 import json
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from math import factorial
 from pathlib import Path
 

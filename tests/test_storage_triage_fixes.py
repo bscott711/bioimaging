@@ -692,7 +692,10 @@ def test_unhashed_partial_copy_does_not_link(tmp_path):
 
 
 def test_same_size_files_link_only_on_equal_hashes():
-    rf = lambda k: dupes.RawFile(k, "leaf", "f", 2 * 2**20, 1)  # noqa: E731
+
+    def rf(k):
+        return dupes.RawFile(k, "leaf", "f", 2 * 2**20, 1)
+
     raw = {"a": [rf("a")], "b": [rf("b")], "c": [rf("c")]}
     digest = {"a": "x", "b": "y", "c": "x"}
     assert dupes.sharing_pairs(raw, lambda f: digest[f.dataset_key]) == {("a", "c")}

@@ -453,7 +453,7 @@ pixel calibration for X/Y is a placeholder.
 Production's OMW deconvolution parameters (`DECON_WIENER_ALPHA`,
 `DECON_OTF_CUM_THRESH`, `DECON_HANN_WIN_BOUNDS`, `DECON_DAMP_FACTOR`, and
 `DECON_EDGE_EROSION` in the `opym` package's `opym.decon_config`, shared by the
-backfill and the live lane and re-exported from `backfill/pipeline.py`) were
+backfill and the live lane) were
 picked by eye on a genuinely low-SNR cell
 (Cell_005, `20260917-SVO-memNG-mScar2xFYVE-FLM-Macropinocytosis`), not left at
 PetaKit5D's defaults. The two interactive comparison artifacts below are the

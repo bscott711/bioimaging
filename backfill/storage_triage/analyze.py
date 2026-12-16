@@ -17,10 +17,8 @@ from opym.store import DSR_STORE_SUFFIX, read_progress
 from backfill.storage_triage import dupes, evidence
 from backfill.storage_triage.completeness import CHECK_VERSION, verify_final
 from backfill.storage_triage.inventory import (
-    FINAL,
     INTER,
     MIN_SUGGEST_BYTES,
-    PROV,
     RAW,
     UNKNOWN,
     VIEWER,
@@ -32,7 +30,6 @@ from backfill.storage_triage.rules import (
     REVIEW,
     SUGGEST_DELETE,
     Facts,
-    Label,
     Verdict,
     decide,
 )

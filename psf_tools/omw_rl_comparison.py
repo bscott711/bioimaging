@@ -35,14 +35,13 @@ from pathlib import Path
 import numpy as np
 import tifffile
 import zarr
+from opym import lanes
+from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step
+from opym.petakit import submit_pipeline_job, wait_for_job
+from opym.roi_detect import auto_detect_rois
+from opym.utils import orient_zyx_for_dsr
 
-from opym.metadata import GUESSED_Z_STEP_UM, parse_z_step  # noqa: E402
-from opym.roi_detect import auto_detect_rois  # noqa: E402
-from opym.petakit import submit_pipeline_job, wait_for_job  # noqa: E402
-from opym.utils import orient_zyx_for_dsr  # noqa: E402
-from opym import lanes  # noqa: E402
-
-from psf_tools._sweep_common import submit_admitted  # noqa: E402
+from psf_tools._sweep_common import submit_admitted
 
 DEFAULT_TARGET = Path(
     "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260402_py_FLM_2XFyve_mSca_mem_NG/"
