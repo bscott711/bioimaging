@@ -20,13 +20,13 @@ import time
 import traceback
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import tifffile
 import zarr
 from opym.core import run_processing_job
-from opym.discovery import LeafDataset, parse_zarr_group_prefix
+from opym.discovery import KIND_ZARR_PRECROPPED, LeafDataset, parse_zarr_group_prefix
 from opym.metadata import (
     GUESSED_Z_STEP_UM,
     parse_expected_timepoints,
@@ -87,6 +87,7 @@ except (
 
     def once_product(store) -> dict | None:  # type: ignore[misc]
         return None
+
 
 class DatasetProcessingError(Exception):
     """Raised for a single dataset's stage failure. Always caught by the
@@ -280,7 +281,9 @@ def _open_lazy_zarr(master_file: Path) -> zarr.Array:
 
 
 SUPERSEDED_MARK = ".superseded-"
-SUPERSEDED_SWEEP_AGE_S = 3600
+# What follows `<name>` in a set-aside copy (`_set_aside`): the mark, the UTC
+# stamp, the pid, and a collision counter.
+_SUPERSEDED_SUFFIX = re.compile(r"\.superseded-\d{8}T\d{6}Z-\d+(?:-\d+)?")
 
 # How the z-step guard's `failed` deskew error starts. The backfill's give-up
 # exemption for `blocked` datasets keys on it, so only this failure is exempt.
@@ -315,7 +318,7 @@ def _set_aside(dirs: Iterable[Path]) -> list[tuple[Path, Path]]:
     moved. Returns (original, aside) pairs; on a failure partway the ones
     already moved are put back before the error propagates."""
     moved: list[tuple[Path, Path]] = []
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     try:
         for d in dirs:
             if not _is_real_dir(d):
@@ -339,40 +342,66 @@ def _restore_aside(moved: Iterable[tuple[Path, Path]]) -> None:
             aside.rename(original)
         except OSError as e:
             log(
-                f"could not restore {original} from {aside.name}: {e} -- it is still at {aside}"
+                f"could not restore {original} from {aside.name}: {e} "
+                f"-- it is still at {aside}"
             )
 
 
-def _discard_superseded(
-    dirs: Iterable[Path], moved: Iterable[tuple[Path, Path]] = ()
-) -> None:
-    """Remove the copies a submit just replaced (`moved`: this caller's own
-    (original, aside) pairs) and the `<name>.superseded-*` siblings of `dirs`
-    that a crash left behind. A sibling is swept only when it is older than
-    `SUPERSEDED_SWEEP_AGE_S`: a fresh one may be another process's aside copy
-    that it still has to restore. Best effort and logged: a leftover costs
-    disk, never correctness, and the next submit sweeps it."""
-    doomed = [aside for _original, aside in moved]
-    cutoff = time.time() - SUPERSEDED_SWEEP_AGE_S
+def stale_output_dirs_for(ds: LeafDataset, psf: Path | None) -> list[Path]:
+    """`_stale_output_dirs` of a dataset's ticket `dataDir`, for the PSF the
+    ticket was made with (None = deskew-only): the zarr staging dir, or the TIFF
+    crop working dir."""
+    if ds.kind == KIND_ZARR_PRECROPPED:
+        data_dir = zarr_deskew_data_dir(ds, psf)
+    else:
+        data_dir = resolve_deskew_working_dir(ds.master_file)
+    return _stale_output_dirs(data_dir, psf)
+
+
+def superseded_copies(dirs: Iterable[Path]) -> list[Path]:
+    """The set-aside copies of `dirs` that `_set_aside` made: real directories
+    beside each one named exactly `<name>.superseded-<utc>-<pid>` (with the
+    `-<n>` of a name collision). Anything else that merely starts the same way
+    (a note, a symlink) is not ours and is not listed. Never raises."""
+    found: list[Path] = []
     for d in dirs:
         try:
-            siblings = sorted(d.parent.glob(f"{glob.escape(d.name)}{SUPERSEDED_MARK}*"))
+            candidates = sorted(
+                d.parent.glob(f"{glob.escape(d.name)}{SUPERSEDED_MARK}*")
+            )
         except OSError as e:
             log(f"could not look for superseded copies of {d}: {e}")
             continue
-        for old in siblings:
+        for entry in candidates:
+            suffix = entry.name[len(d.name) :]
             try:
-                if _is_real_dir(old) and old.stat().st_mtime < cutoff:
-                    doomed.append(old)
+                if _SUPERSEDED_SUFFIX.fullmatch(suffix) and _is_real_dir(entry):
+                    found.append(entry)
             except OSError as e:
-                log(f"could not inspect superseded copy {old}: {e}")
-    for old in dict.fromkeys(doomed):
-        if not _is_real_dir(old):
-            continue
+                log(f"could not inspect superseded copy {entry}: {e}")
+    return found
+
+
+def discard_superseded(dirs: Iterable[Path]) -> None:
+    """Remove the set-aside copies of `dirs`. Called only once a new ticket for
+    the dataset has succeeded and been accepted (`cli._collect_ticket`): until
+    then the copy is the only old output there is. An error is logged per
+    directory and never raised, a leftover costs disk, not correctness."""
+    for old in superseded_copies(dirs):
         try:
             shutil.rmtree(old)
+            log(f"removed superseded copy {old}")
         except OSError as e:
             log(f"could not remove superseded copy {old}: {e}")
+
+
+def kept_copies_note(copies: Iterable[Path]) -> str:
+    """The sentence a recorded error or log line adds when set-aside copies of
+    the old output are still on disk ("" when there are none)."""
+    copies = list(copies)
+    if not copies:
+        return ""
+    return f" (old output kept as {', '.join(str(c) for c in copies)})"
 
 
 def _channels_to_output(
@@ -704,7 +733,7 @@ class SubmitReport:
     """What `_admitted_submit` did besides returning the ticket: `adopted` is
     the `parameters` of an in-flight ticket it returned INSTEAD of writing a new
     one (None when it wrote one); `moved` the (original, aside) pairs it renamed
-    for this ticket, which are the only copies the caller may discard at once."""
+    for this ticket (named in the error if recording the submission then fails)."""
 
     adopted: dict | None = None
     moved: list[tuple[Path, Path]] = field(default_factory=list)
@@ -734,7 +763,9 @@ def _admitted_submit(
     parameters in `report.adopted`; (2) the `aside` directories (the old output
     this ticket replaces) are renamed to `<name>.superseded-*`; (3) the ticket
     is written. If that raises, the directories are renamed back. The caller
-    records the registry rows and then `_discard_superseded`.
+    records the registry rows. The copies are not deleted here or by the
+    caller: only collecting the ticket as `done` removes them
+    (`discard_superseded`).
 
     The ticket goes to the lane the admission check counts."""
     queue_dir = kwargs.setdefault("queue_dir", lanes.backfill_queue_dir())
@@ -792,18 +823,38 @@ def _record_submission(
     registry.reset_stage(ds.dataset_key, "mip_encode")
 
 
+def _record_admitted_submission(
+    registry: StatusRegistry,
+    ds: LeafDataset,
+    ticket_path: Path,
+    decon_psf: Path | None,
+    report: SubmitReport,
+) -> None:
+    """`_record_submission` for a ticket `_admitted_submit` just wrote. If the
+    registry write raises, the ticket is queued and the old output is set aside
+    (nothing is deleted or restored: the ticket may run, and a later pass adopts
+    it); the error that `_record_deskew_failure` records names the copies."""
+    try:
+        _record_submission(registry, ds, ticket_path, decon_psf, report)
+    except Exception as e:
+        kept = [aside for _original, aside in report.moved]
+        e.kept_aside = kept  # type: ignore[attr-defined]
+        raise
+
+
 def _record_deskew_failure(
     registry: StatusRegistry, ds: LeafDataset, error: Exception
 ) -> None:
     """A dataset-specific exception while staging or submitting is a failed
     deskew (counted towards the give-up limit), not just a log line that
     leaves the row looking untouched."""
+    kept = kept_copies_note(getattr(error, "kept_aside", ()))
     try:
         registry.finish_stage(
             ds.dataset_key,
             "deskew",
             status="failed",
-            error=f"{type(error).__name__}: {error}",
+            error=f"{type(error).__name__}: {error}{kept}",
         )
     except Exception as e:  # noqa: BLE001 - never mask the original error
         log(f"{ds.dataset_key}: could not record the deskew failure: {e}")
@@ -926,8 +977,9 @@ def _stage_and_submit_tiff(
     PetaKit5D to reuse (see `_stale_output_dirs`; the gate used to be
     `status == "failed"`, which missed the case that actually broke
     production: a parameter retune re-submitting over `done`). It is set aside
-    only once the ticket is admitted and removed once the new one is recorded
-    (see `_admitted_submit`), so a deferral or a failed submit loses nothing.
+    only once the ticket is admitted and removed only once the new ticket has
+    succeeded (see `_admitted_submit`, `cli._collect_ticket`), so a deferral, a
+    failed submit or a failed job loses nothing.
 
     A deskew row that records a `ticket_path` or an `output_path` means this
     pipeline has handled the dataset before (162 of 890 production `done` rows
@@ -969,7 +1021,8 @@ def _stage_and_submit_tiff(
             aside = _stale_output_dirs(work_dir, decon_psf)
         elif decon_psf and _is_real_dir(work_dir / "Decon"):
             msg = (
-                f"{work_dir / 'Decon'} exists but this pipeline never submitted the dataset: "
+                f"{work_dir / 'Decon'} exists but this pipeline never submitted "
+                "the dataset: "
                 "not deconvolving over a result it did not make (move or delete it, "
                 "then --retry-failed)"
             )
@@ -997,8 +1050,7 @@ def _stage_and_submit_tiff(
     )
     if ticket_path is None:
         return None
-    _record_submission(registry, ds, ticket_path, decon_psf, report)
-    _discard_superseded(aside, report.moved)
+    _record_admitted_submission(registry, ds, ticket_path, decon_psf, report)
     return ticket_path
 
 
@@ -1051,7 +1103,8 @@ def _zarr_settle_seconds() -> float:
         # One bad value must not fail every zarr dataset on every pass.
         log_once(
             "OPYM_ZARR_SETTLE_SECONDS",
-            f"OPYM_ZARR_SETTLE_SECONDS={raw!r} is not a number -- using the default {DEFAULT_SETTLE_S:g} s",
+            f"OPYM_ZARR_SETTLE_SECONDS={raw!r} is not a number "
+            f"-- using the default {DEFAULT_SETTLE_S:g} s",
         )
         return DEFAULT_SETTLE_S
 
@@ -1904,9 +1957,10 @@ def _stage_and_submit_zarr(
     # nothing else ever writes there, so anything inside it is ours.
     #
     # Nothing is deleted yet. The output is set aside only once the ticket is
-    # admitted and removed once the new one is recorded (`_admitted_submit`),
-    # so a deferral (live lease, full queue) or a failed submit keeps the old
-    # result. Staging below never reads or writes these directories.
+    # admitted and removed only when the new ticket has succeeded
+    # (`_admitted_submit`, `cli._collect_ticket`), so a deferral (live lease,
+    # full queue), a failed submit or a failed job keeps the old result.
+    # Staging below never reads or writes these directories.
     aside = _stale_output_dirs(data_dir, decon_psf)
 
     # A ticket for this staging dir that a pass wrote and died before
@@ -2016,8 +2070,7 @@ def _stage_and_submit_zarr(
     )
     if ticket_path is None:
         return None
-    _record_submission(registry, ds, ticket_path, decon_psf, report)
-    _discard_superseded(aside, report.moved)
+    _record_admitted_submission(registry, ds, ticket_path, decon_psf, report)
     return ticket_path
 
 

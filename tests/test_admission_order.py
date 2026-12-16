@@ -19,10 +19,11 @@ import pytest
 from opym import lanes
 from opym.discovery import KIND_ZARR_PRECROPPED
 from opym.registry import StatusRegistry
-
-from backfill import pipeline
-from backfill.tickets import find_inflight_ticket, ticket_in_flight
 from test_decon_staging import _tiff_dataset, two_channel_store  # noqa: F401 (fixture)
+from test_ticket_collection import CURRENT_PARAMS
+
+from backfill import cli, pipeline
+from backfill.tickets import find_inflight_ticket, ticket_in_flight
 
 OLD_PARAMS = "a0.02_o0.9_h0.8-1.0_d1"
 
@@ -59,7 +60,9 @@ def _fake_submit(env):
         )
         if env.submit_error:
             raise env.submit_error
-        queue = kw["queue_dir"]
+        # main's `_admitted_submit` passes no `queue_dir`; the branch does (and
+        # `test_the_ticket_is_written_to_the_lane_admission_counts` asserts it)
+        queue = kw.get("queue_dir") or lanes.backfill_queue_dir()
         queue.mkdir(parents=True, exist_ok=True)
         ticket = queue / f"DESKEW_new_{len(env.submitted)}.json"
         ticket.write_text(
@@ -187,16 +190,18 @@ def test_a_failed_submit_puts_the_old_output_back_and_records_the_failure(any_en
     assert row["status"] == "failed" and "queue disk full" in row["error_message"]
 
 
-def test_an_admitted_resubmit_replaces_the_old_output_after_recording(any_env):
+def test_an_admitted_resubmit_sets_the_old_output_aside_and_keeps_it(any_env):
     ticket = any_env.submit()
 
     assert ticket is not None and ticket.parent == lanes.backfill_queue_dir()
     # During the write the old output was aside (so PetaKit cannot reuse it) ...
     assert any_env.during[0]["old_output_present"] is False
     assert len(any_env.during[0]["aside"]) == 1
-    # ... and afterwards it is gone for good, with no copy left.
+    # ... and afterwards it is still there, as the set-aside copy: the new ticket
+    # has not run, let alone succeeded.
     assert not any_env.old_output_parent.exists()
-    assert _superseded(any_env) == []
+    (copy,) = _superseded(any_env)
+    assert (copy / "DSR_decon" / any_env.old_output.name).read_bytes() == b"old output"
     row = any_env.reg.get_stage("k", "deskew")
     assert row["status"] == "running" and row["ticket_path"] == str(ticket)
     assert any_env.reg.get_stage("k", "mip_encode")["status"] == "pending"
@@ -212,20 +217,16 @@ def _leftover(env, name, *, age_s):
     return leftover
 
 
-def test_a_crash_leftover_superseded_copy_is_swept(any_env):
-    leftover = _leftover(any_env, "Decon.superseded-20260101T000000Z-1", age_s=2 * 3600)
+@pytest.mark.parametrize("age_s", [5, 2 * 3600])
+def test_a_submit_deletes_no_other_set_aside_copy_whatever_its_age(any_env, age_s):
+    """There is no age sweep: a rename keeps the directory's mtime, so age says
+    nothing about when a copy was set aside, and only an accepted new ticket
+    deletes copies."""
+    leftover = _leftover(any_env, "Decon.superseded-20260101T000000Z-1", age_s=age_s)
 
     assert any_env.submit() is not None
-    assert not leftover.exists()
-
-
-def test_a_fresh_superseded_copy_of_another_process_is_not_swept(any_env):
-    """Another process's aside copy that it may still have to restore."""
-    fresh = _leftover(any_env, "Decon.superseded-20260101T000000Z-99", age_s=5)
-
-    assert any_env.submit() is not None
-    assert fresh.exists()
-    assert not any_env.old_output_parent.exists()  # this caller's own copy is gone
+    assert (leftover / "DSR_decon" / "f.tif").read_bytes() == b"leftover"
+    assert len(_superseded(any_env)) == 2
 
 
 def test_a_deskew_only_resubmit_clears_only_its_own_dsr_directory(
@@ -418,8 +419,7 @@ def test_tiff_row_without_a_ticket_sets_the_old_output_aside(tiff_env):
     """Production has `done` rows with no `ticket_path` (predating the column)
     but with an `output_path`: that means the pipeline owns the output, so a
     retune sets it aside (it is not refused): the old `Decon/` is aside during
-    the submit, never deleted before it, and discarded once the new ticket is
-    recorded."""
+    the submit, never deleted before it, and kept until the new ticket succeeds."""
     with tiff_env.reg._cursor() as cur:  # finish_stage cannot clear a ticket
         cur.execute(
             "UPDATE stage_status SET ticket_path=NULL, output_path='/old/deskew' "
@@ -436,7 +436,7 @@ def test_tiff_row_without_a_ticket_sets_the_old_output_aside(tiff_env):
     assert len(during["aside"]) == 1, "old Decon/ was not set aside for the submit"
     assert tiff_env.reg.get_stage("k", "deskew")["status"] == "running"
     assert not tiff_env.old_output.exists()
-    assert _superseded(tiff_env) == []  # discarded once the new ticket is recorded
+    assert len(_superseded(tiff_env)) == 1  # kept until the new ticket succeeds
 
 
 def test_tiff_failed_row_without_paths_does_not_make_a_hand_run_decon_ours(
@@ -618,3 +618,175 @@ def test_a_bad_settle_value_falls_back_to_the_default(monkeypatch, capsys):
     assert "OPYM_ZARR_SETTLE_SECONDS" in capsys.readouterr().out
     monkeypatch.setenv("OPYM_ZARR_SETTLE_SECONDS", "2.5")
     assert pipeline._zarr_settle_seconds() == 2.5
+
+
+# --- the old output is deleted only when the new ticket succeeded -----------------
+
+
+def _resolve(env, ticket, where, params=None):
+    """Move the admitted ticket to `completed/` or `failed/`, as a server does."""
+    jobs = ticket.parent.parent
+    (jobs / where).mkdir(exist_ok=True)
+    ticket.unlink()
+    (jobs / where / ticket.name).write_text(
+        json.dumps(
+            {
+                "jobType": "deskew",
+                "parameters": {
+                    "psf_path": str(env.psf.resolve()),
+                    **(params or CURRENT_PARAMS),
+                },
+            }
+        )
+    )
+
+
+def _collect(env, monkeypatch, ticket):
+    encoded = []
+    monkeypatch.setattr(
+        cli, "_run_mip_encode", lambda ds, reg, fps: encoded.append(ds.dataset_key)
+    )
+    cli._drain_resolved_tickets({"k": ticket}, {"k": env.ds}, env.reg, 12.0)
+    return encoded
+
+
+def _the_copy(env):
+    (copy,) = _superseded(env)
+    return copy
+
+
+def _assert_old_output_kept(env):
+    copy = _the_copy(env)
+    assert (copy / "DSR_decon" / env.old_output.name).read_bytes() == b"old output"
+    return copy
+
+
+def test_a_failed_ticket_after_admission_keeps_the_old_output_and_names_it(
+    any_env, monkeypatch
+):
+    ticket = any_env.submit()
+    _resolve(any_env, ticket, "failed")
+
+    _collect(any_env, monkeypatch, ticket)
+
+    copy = _assert_old_output_kept(any_env)
+    row = any_env.reg.get_stage("k", "deskew")
+    assert row["status"] == "failed" and "MATLAB job failed" in row["error_message"]
+    assert str(copy) in row["error_message"]
+
+
+def test_a_lost_ticket_after_admission_keeps_the_old_output_and_names_it(
+    any_env, monkeypatch
+):
+    ticket = any_env.submit()
+    ticket.unlink()  # in no petakit_jobs directory, no complete output
+
+    _collect(any_env, monkeypatch, ticket)
+
+    copy = _assert_old_output_kept(any_env)
+    row = any_env.reg.get_stage("k", "deskew")
+    assert row["status"] == "failed" and "ticket lost" in row["error_message"]
+    assert str(copy) in row["error_message"]
+
+
+def test_recording_the_submission_failing_keeps_the_old_output_and_names_it(
+    any_env, monkeypatch
+):
+    def boom(*a, **k):
+        raise OSError("database is locked")
+
+    # The first registry write after the ticket is queued, in every tree.
+    monkeypatch.setattr(any_env.reg, "set_decon_psf", boom)
+
+    with pytest.raises(OSError, match="database is locked"):
+        any_env.submit()
+
+    copy = _assert_old_output_kept(any_env)
+    row = any_env.reg.get_stage("k", "deskew")
+    assert row["status"] == "failed" and "database is locked" in row["error_message"]
+    assert str(copy) in row["error_message"]
+    assert len(any_env.submitted) == 1  # the ticket is queued: nothing was restored
+
+
+def test_an_accepted_ticket_deletes_the_set_aside_copies_and_only_those(
+    any_env, monkeypatch, tmp_path
+):
+    ticket = any_env.submit()
+    parent = any_env.old_output_parent.parent
+    older = _leftover(any_env, "Decon.superseded-20260101T000000Z-1", age_s=5)
+    notes = parent / "Decon.superseded-notes"
+    notes.mkdir()
+    (notes / "readme").write_text("not ours")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.tif").write_bytes(b"not ours either")
+    link = parent / "Decon.superseded-20260101T000000Z-2"
+    link.symlink_to(elsewhere, target_is_directory=True)
+    new_output = any_env.old_output_parent / "DSR_decon" / "new.tif"
+    new_output.parent.mkdir(parents=True)
+    new_output.write_bytes(b"new output")  # what the new ticket wrote
+    _resolve(any_env, ticket, "completed")
+
+    encoded = _collect(any_env, monkeypatch, ticket)
+
+    assert any_env.reg.get_stage("k", "deskew")["status"] == "done"
+    assert encoded == ["k"]
+    assert sorted(_superseded(any_env)) == sorted([notes, link])
+    assert not older.exists()
+    assert new_output.read_bytes() == b"new output"
+    assert (notes / "readme").exists() and link.is_symlink()
+    assert (elsewhere / "keep.tif").exists()
+
+
+def test_a_removal_error_is_logged_per_directory_and_the_collection_succeeds(
+    any_env, monkeypatch, capsys
+):
+    ticket = any_env.submit()
+    _leftover(any_env, "Decon.superseded-20260101T000000Z-1", age_s=5)
+    _resolve(any_env, ticket, "completed")
+    real_rmtree, refused = shutil.rmtree, []
+
+    def rmtree(path, *a, **k):
+        if not refused:  # the first copy cannot be removed, the second can
+            refused.append(path)
+            raise PermissionError(f"cannot remove {path}")
+        return real_rmtree(path, *a, **k)
+
+    monkeypatch.setattr(pipeline.shutil, "rmtree", rmtree)
+
+    encoded = _collect(any_env, monkeypatch, ticket)
+
+    assert any_env.reg.get_stage("k", "deskew")["status"] == "done"
+    assert encoded == ["k"]
+    assert len(refused) == 1
+    assert [str(p) for p in _superseded(any_env)] == [str(refused[0])]
+    assert f"could not remove superseded copy {refused[0]}" in capsys.readouterr().out
+
+
+def test_a_finished_ticket_made_with_other_settings_keeps_the_copies(
+    any_env, monkeypatch
+):
+    ticket = any_env.submit()
+    _resolve(any_env, ticket, "completed", {**CURRENT_PARAMS, "wiener_alpha": 0.5})
+
+    encoded = _collect(any_env, monkeypatch, ticket)
+
+    _assert_old_output_kept(any_env)
+    assert encoded == []  # requeued, not collected as the current result
+    assert any_env.reg.get_stage("k", "mip_encode")["status"] == "pending"
+
+
+def test_a_collection_exception_keeps_the_copies_and_names_them(any_env, monkeypatch):
+    ticket = any_env.submit()
+    _resolve(any_env, ticket, "completed")
+
+    def boom(*a, **k):
+        raise RuntimeError("crop dirs are gone")
+
+    monkeypatch.setattr(cli, "_dsr_dir_for", boom)
+    _collect(any_env, monkeypatch, ticket)
+
+    copy = _assert_old_output_kept(any_env)
+    row = any_env.reg.get_stage("k", "deskew")
+    assert row["status"] == "failed" and "crop dirs are gone" in row["error_message"]
+    assert str(copy) in row["error_message"]

@@ -1,7 +1,7 @@
 """Collecting finished tickets and finishing a dataset must survive one bad
 dataset, a missing PSF and housekeeping errors (ROADMAP item 3, collection side).
 
-Review rows: CL-04, PL-11/CL-06/PR-03, PL-12, PL-15, CL-15, CL-05, PL-10, OR-07.
+Review rows: CL-04, PL-11/CL-06/PR-03, PL-12, PL-15, CL-15, CL-05, PL-10.
 Real `StatusRegistry` on tmp_path (the `env` fixture of test_ticket_collection);
 no MATLAB, no GPU, nothing under /mmfs or /dev/shm.
 """
@@ -14,13 +14,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import test_ticket_collection as _ttc
 from opym.decon_config import decon_params_fingerprint
 from opym.discovery import KIND_ZARR_PRECROPPED
 from opym.registry import StatusRegistry
-from test_ticket_collection import CURRENT_PARAMS, _collect, _dataset, _finish, env  # noqa: F401
+from test_ticket_collection import CURRENT_PARAMS, _collect, _dataset, _finish
 
 from backfill import cli, live_index
-from backfill.pipeline import Z_STEP_GUARD_PREFIX
+
+# The shared fixture, re-exported so pytest finds it here. An assignment, not an
+# import, so the tests' own `env` parameters do not redefine an import.
+env = _ttc.env
 
 
 def _stage(env, key):
@@ -336,6 +340,66 @@ def test_an_export_interrupted_by_a_restart_is_rerun_and_clears_the_row(
     assert _mip_note(env, ds) is None
 
 
+def test_a_restart_inside_the_tiff_removal_never_rebuilds_the_ome_zarr_store(
+    env, monkeypatch
+):
+    """PR-01: in `ome-zarr` mode the export removes the DSR TIFFs after the store
+    is complete. A stop part-way leaves the store as the only copy of some
+    volumes; the retry must not rebuild it from the surviving frames."""
+    import numpy as np
+    import tifffile
+    import zarr
+    from opym.utils import resolve_output_base
+
+    from backfill import viewer_export
+
+    monkeypatch.setenv("OPYM_OUTPUT_FORMAT", "ome-zarr")
+    ds, dsr = _ds_with_dsr(env)
+    rng = np.random.default_rng(0)
+    for c in range(2):
+        for t in range(3):
+            tifffile.imwrite(
+                dsr / f"cell_C{c}_T{t}.tif",
+                rng.integers(0, 4000, (4, 8, 8), dtype=np.uint16),
+            )
+    env.registry.finish_stage(
+        ds.dataset_key, "mip_encode", status="done", output_path="/movies"
+    )
+
+    real_unlink, unlinked = Path.unlink, []
+
+    def stop_after_the_first_channel(self, missing_ok=False):
+        if self.suffix == ".tif" and len(unlinked) == 4:
+            raise SystemExit("service stopped")  # channel 0 (3 frames) + 1 more
+        unlinked.append(self.name)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", stop_after_the_first_channel)
+        with pytest.raises(SystemExit):
+            cli._export_for_viewers(ds, dsr, env.registry)
+    assert _mip_note(env, ds) == cli.VIEWER_EXPORT_PENDING
+
+    store = resolve_output_base(ds.leaf_dir) / "viewer" / "leaf_dsr.ome.zarr"
+    mtime = store.stat().st_mtime_ns
+    before = sorted(p.name for p in dsr.glob("*.tif"))
+    assert len(before) == 2  # 4 of 6 removed
+    monkeypatch.setattr(
+        viewer_export, "write_ome_zarr", lambda *a, **k: pytest.fail("rebuilt")
+    )
+
+    cli._retry_pending_viewer_export(ds, env.registry)
+
+    assert store.stat().st_mtime_ns == mtime
+    assert sorted(p.name for p in dsr.glob("*.tif")) == before
+    level0 = zarr.open_group(str(store), mode="r")["0"]
+    assert level0.shape[:2] == (3, 2)  # every (t, c) volume is still in the store
+    for c in range(2):
+        for t in range(3):
+            assert level0[t, c].any() or (dsr / f"cell_C{c}_T{t}.tif").exists()
+    assert _mip_note(env, ds).startswith(cli.VIEWER_EXPORT_FAILED_PREFIX)
+
+
 def test_a_row_without_a_note_is_not_exported_and_touches_no_filesystem(
     env, monkeypatch
 ):
@@ -487,6 +551,27 @@ def test_watch_with_a_missing_psf_skips_passes_and_starts_the_live_index_later(
     assert len(passes) == 1  # the first pass was skipped, the second ran
 
 
+def test_watch_starts_the_live_index_while_a_live_lease_is_held(env, monkeypatch):
+    """A service that (re)starts under a held lease still follows the acquisition."""
+    started = []
+    monkeypatch.setattr(
+        live_index, "start_live_index_thread", lambda *a, **k: started.append(k)
+    )
+    monkeypatch.setattr(
+        cli, "run_backfill", lambda *a, **k: pytest.fail("a pass ran under the lease")
+    )
+    monkeypatch.setattr(cli.lanes, "live_lease_active", lambda: True)
+
+    def sleep(s):
+        raise KeyboardInterrupt  # the lease pause: one loop iteration is enough
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        cli.watch_backfill([Path("/nowhere")], registry_path=env.tmp / "reg.sqlite3")
+
+    assert len(started) == 1
+
+
 def test_the_one_shot_cli_exits_non_zero_when_the_env_psf_is_missing(
     env, monkeypatch, capsys
 ):
@@ -573,6 +658,8 @@ def _gave_up_registry(tmp_path, errors):
 
 
 def test_a_blocked_dataset_is_offered_after_three_failures(tmp_path):
+    from backfill.pipeline import Z_STEP_GUARD_PREFIX  # absent on main: fail, not skip
+
     guard = f"{Z_STEP_GUARD_PREFIX}: no 'z' coordinate array in any channel store"
     reg = _gave_up_registry(tmp_path, {"blocked": guard, "broken": "x"})
     try:
@@ -600,68 +687,73 @@ def test_a_once_blocked_dataset_failing_for_another_reason_is_given_up(tmp_path)
     assert kept == []
 
 
-# --- OR-07 --------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "value,expected",
-    [
-        ("1", True),
-        ("true", True),
-        ("YES", True),
-        ("on", True),
-        (" On ", True),
-        ("0", False),
-        ("false", False),
-        ("No", False),
-        ("off", False),
-        ("", False),
-        ("maybe", False),
-    ],
-)
-def test_env_flags_are_parsed_as_booleans(monkeypatch, value, expected):
-    monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", value)
-    assert cli._env_flag("OPYM_KEEP_DECON_INTERMEDIATES") is expected
-
-
-def test_env_flag_unset_is_off_and_a_bad_value_warns_once(monkeypatch, capsys):
-    monkeypatch.delenv("OPYM_SKIP_VIEWER_EXPORT", raising=False)
-    assert cli._env_flag("OPYM_SKIP_VIEWER_EXPORT") is False
-    assert capsys.readouterr().out == ""
-
-    monkeypatch.setenv("OPYM_SKIP_VIEWER_EXPORT", "maybe")
-    cli._env_flag("OPYM_SKIP_VIEWER_EXPORT")
-    cli._env_flag("OPYM_SKIP_VIEWER_EXPORT")
-    assert capsys.readouterr().out.count("not a boolean") == 1
-
-
-def test_keep_intermediates_zero_no_longer_keeps_them(monkeypatch):
-    def psf():
-        raise LookupError("reached the reap")
-
-    monkeypatch.setattr(cli, "resolve_decon_psf", psf)
-    monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", "1")
-    cli._reap_decon_intermediates(
-        SimpleNamespace(dataset_key="k")
-    )  # kept: returns early
-    monkeypatch.setenv("OPYM_KEEP_DECON_INTERMEDIATES", "0")
-    with pytest.raises(LookupError):
-        cli._reap_decon_intermediates(SimpleNamespace(dataset_key="k"))
-
-
-def test_skip_viewer_export_false_still_exports(env, monkeypatch):
+def test_mip_encode_start_stage_error_is_recorded_not_raised(encodable, monkeypatch):
+    env = encodable
     ds = _tiff_ds(env)
-    dsr = env.tmp / "DSR_decon"
-    dsr.mkdir()
+    real_start = env.registry.start_stage
     calls = []
-    monkeypatch.setattr(
-        cli,
-        "export_for_viewers",
-        lambda *a, **k: calls.append(1) or {"frames": 0, "stamped": 0},
-    )
-    monkeypatch.setenv("OPYM_SKIP_VIEWER_EXPORT", "0")
-    cli._export_for_viewers(ds, dsr, env.registry)
-    monkeypatch.setenv("OPYM_SKIP_VIEWER_EXPORT", "1")
-    cli._export_for_viewers(ds, dsr, env.registry)
 
-    assert calls == [1]
+    def start_stage(key, stage, **kw):
+        calls.append(stage)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return real_start(key, stage, **kw)
+
+    monkeypatch.setattr(env.registry, "start_stage", start_stage)
+
+    cli._run_mip_encode_locked(ds, env.registry, 12.0, None)  # must not raise
+
+    row = env.registry.get_stage(ds.dataset_key, "mip_encode")
+    assert row["status"] == "failed" and "database is locked" in row["error_message"]
+
+
+# --- set-aside copies: deleted only when a new ticket is accepted as done ------
+
+
+def _aside_beside(env, monkeypatch):
+    """A set-aside copy of an old `Decon/` for the dataset, found through the
+    stale dirs `cli` asks for (the fixture datasets have no leaf dir)."""
+    stale = env.tmp / "Decon"
+    aside = env.tmp / "Decon.superseded-20261201T000000Z-4242"
+    (aside / "DSR_decon").mkdir(parents=True)
+    (aside / "DSR_decon" / "old.tif").write_bytes(b"old output")
+    monkeypatch.setattr(cli, "stale_output_dirs_for", lambda ds, psf: [stale])
+    return aside
+
+
+def test_a_lost_ticket_with_complete_output_deletes_the_set_aside_copy(
+    zarr_env, monkeypatch
+):
+    ds, dsr = _zarr_dataset(zarr_env)
+    aside = _aside_beside(zarr_env, monkeypatch)
+
+    _collect(zarr_env, ds)
+
+    assert _stage(zarr_env, ds.dataset_key)["status"] == "done"
+    assert not aside.exists()
+    assert dsr.exists()
+
+
+def test_a_lost_ticket_with_partial_output_keeps_the_copy_and_names_it(
+    zarr_env, monkeypatch
+):
+    ds, dsr = _zarr_dataset(zarr_env)
+    (dsr / "cell_C1_T002.tif").unlink()
+    aside = _aside_beside(zarr_env, monkeypatch)
+
+    _collect(zarr_env, ds)
+
+    row = _stage(zarr_env, ds.dataset_key)
+    assert row["status"] == "failed" and str(aside) in row["error_message"]
+    assert (aside / "DSR_decon" / "old.tif").read_bytes() == b"old output"
+
+
+def test_a_lost_ticket_whose_output_is_of_other_settings_keeps_the_copy(
+    zarr_env, monkeypatch
+):
+    ds, _dsr = _zarr_dataset(zarr_env, match=False)
+    aside = _aside_beside(zarr_env, monkeypatch)
+
+    _collect(zarr_env, ds)
+
+    assert (aside / "DSR_decon" / "old.tif").exists()

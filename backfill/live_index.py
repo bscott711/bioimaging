@@ -288,14 +288,16 @@ def start_live_index_thread(
                         )
                     index.tick()
                     last_error = None
-                except Exception as e:  # noqa: BLE001 - the thread must outlive one bad tick
+                # the thread must outlive one bad tick
+                except Exception as e:  # noqa: BLE001
                     # Traceback once per distinct error, one line while it repeats.
                     detail = (
                         f"\n{traceback.format_exc()}" if repr(e) != last_error else ""
                     )
                     last_error = repr(e)
                     print(
-                        f"[live-index] {'tick' if index else 'start'} failed: {e!r}{detail}",
+                        f"[live-index] {'tick' if index else 'start'} failed: "
+                        f"{e!r}{detail}",
                         flush=True,
                     )
                 time.sleep(LIVE_TICK_S)

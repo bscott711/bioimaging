@@ -48,7 +48,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli, "_run_mip_encode", lambda ds, reg, fps: encoded.append(ds.dataset_key)
     )
-    monkeypatch.setattr(cli, "_dsr_dir_for", lambda ds, psf=None: tmp_path / "DSR_decon")
+    monkeypatch.setattr(
+        cli, "_dsr_dir_for", lambda ds, psf=None: tmp_path / "DSR_decon"
+    )
     yield SimpleNamespace(
         tmp=tmp_path,
         psf=str(psf.resolve()),

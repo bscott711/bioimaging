@@ -30,7 +30,7 @@ from opym.petakit import resolve_deskew_working_dir
 from opym.registry import MAX_STAGE_FAILURES, StatusRegistry
 from opym.registry import registry_path as opym_registry_path
 from opym.ome_zarr_writer import mip_stacks
-from opym.store import mip_movies_dir
+from opym.store import mip_movies_dir, viewer_store_path
 from opym.utils import resolve_output_base, sanitize_filename
 
 from backfill.log import forget, log, log_once
@@ -49,14 +49,18 @@ from backfill.pipeline import (
     dataset_timepoints,
     decon_provenance_matches,
     detect_rois,
+    discard_superseded,
     dsr_output_dir,
     honour_once_product,
+    kept_copies_note,
     log_grandfathered_decon_datasets,
     parse_dsr_frame_names,
     process_crop_and_submit,
     process_zarr_precropped_dataset,
     processed_store_for,
     resolve_decon_psf,
+    stale_output_dirs_for,
+    superseded_copies,
     zarr_deskew_data_dir,
 )
 
@@ -76,9 +80,6 @@ DEFAULT_REGISTRY_PATH = opym_registry_path()
 
 _LEGACY_DECON_NAMES = ("Decon", "decon")
 
-_TRUE_WORDS = ("1", "true", "yes", "on")
-_FALSE_WORDS = ("0", "false", "no", "off", "")
-
 # The viewer export's state lives in the dataset's `mip_encode` row (`done`, with
 # an `error_message`), so a pass reads a row and touches no GPFS: PENDING from
 # just before the export until it succeeds (a restart in between leaves it, and a
@@ -86,21 +87,6 @@ _FALSE_WORDS = ("0", "false", "no", "off", "")
 # failed (never re-run automatically; a person decides).
 VIEWER_EXPORT_PENDING = "viewer export pending"
 VIEWER_EXPORT_FAILED_PREFIX = "viewer export failed"
-
-
-def _env_flag(name: str) -> bool:
-    """An on/off environment variable: 1/true/yes/on is true, 0/false/no/off/unset/empty
-    is false, case-insensitive. Anything else warns once and counts as false (it used
-    to count as true, so `=0` and `=false` switched the feature ON)."""
-    raw = os.environ.get(name, "").strip().lower()
-    if raw in _TRUE_WORDS:
-        return True
-    if raw not in _FALSE_WORDS:
-        log_once(
-            f"envflag:{name}",
-            f"{name}={raw!r} is not a boolean (use 1/true/yes/on or 0/false/no/off); treating it as off",
-        )
-    return False
 
 
 def has_legacy_decon(leaf_dir: Path) -> bool:
@@ -231,7 +217,7 @@ def _reap_decon_intermediates(ds: LeafDataset) -> None:
     everything (e.g. while tuning wienerAlpha, where re-staging every sweep
     is pure waste).
     """
-    if _env_flag("OPYM_KEEP_DECON_INTERMEDIATES"):
+    if os.environ.get("OPYM_KEEP_DECON_INTERMEDIATES"):
         return
     psf = resolve_decon_psf()
     if psf is None:
@@ -321,7 +307,7 @@ def _export_for_viewers(
     `_retry_pending_viewer_export`), is cleared on success, and reads
     "viewer export failed: ..." on failure.
     """
-    if _env_flag("OPYM_SKIP_VIEWER_EXPORT"):
+    if os.environ.get("OPYM_SKIP_VIEWER_EXPORT"):
         return
     _record_viewer_export(ds, registry, VIEWER_EXPORT_PENDING)
     try:
@@ -362,9 +348,12 @@ def _export_for_viewers(
 def _retry_pending_viewer_export(ds: LeafDataset, registry: StatusRegistry) -> None:
     """Re-run the viewer export of a `mip_encode`-done dataset whose row still
     says `VIEWER_EXPORT_PENDING` (the service stopped mid-export). The export is
-    idempotent: a current OME-Zarr is reused. A recorded failure is never
-    re-run here. One registry read per call, no filesystem access. Never raises."""
-    if _env_flag("OPYM_SKIP_VIEWER_EXPORT"):
+    idempotent: a current OME-Zarr is reused, except in `ome-zarr` mode over an
+    existing store, which is never rebuilt here (the export removes the TIFFs,
+    so a rebuild could lose volumes; PR-01) and is recorded as failed instead.
+    A recorded failure is never re-run here. One registry read per call, and
+    the filesystem only for a pending row. Never raises."""
+    if os.environ.get("OPYM_SKIP_VIEWER_EXPORT"):
         return
     try:
         with MIP_ENCODE_LOCK:
@@ -373,6 +362,28 @@ def _retry_pending_viewer_export(ds: LeafDataset, registry: StatusRegistry) -> N
                 row.get("status") != "done"
                 or row.get("error_message") != VIEWER_EXPORT_PENDING
             ):
+                return
+            if (
+                _resolve_output_format(ds) == "ome-zarr"
+                and viewer_store_path(
+                    resolve_output_base(ds.leaf_dir), ds.leaf_dir.name
+                ).exists()
+            ):
+                # An ome-zarr export removes the DSR TIFFs once the store is
+                # complete; a stop in that removal leaves the store as the only
+                # copy of some volumes, and a re-run would rebuild it from the
+                # surviving subset (PR-01). A person decides.
+                log(
+                    f"{ds.dataset_key}: viewer export interrupted; the OME-Zarr "
+                    "store exists, not rebuilding it automatically"
+                )
+                _record_viewer_export(
+                    ds,
+                    registry,
+                    f"{VIEWER_EXPORT_FAILED_PREFIX}: interrupted during an earlier "
+                    "run; the OME-Zarr store exists and is not rebuilt "
+                    "automatically (PR-01)",
+                )
                 return
             log(
                 f"{ds.dataset_key}: viewer export did not finish earlier; re-running it"
@@ -422,8 +433,8 @@ def _run_mip_encode_locked(
             "mip_encode:psf", f"ERROR: not encoding MIPs for {ds.dataset_key}: {e}"
         )
         return
-    registry.start_stage(ds.dataset_key, "mip_encode")
     try:
+        registry.start_stage(ds.dataset_key, "mip_encode")
         dsr_dir = _dsr_dir_for(ds)
         # Same mirror-aware base pipeline.py's triage preview uses, so both
         # writers of "mip_movies" for this dataset always agree on where it
@@ -528,10 +539,12 @@ def _run_mip_encode_locked(
     # The stage is done and stays done: neither housekeeping step may flip it.
     try:
         _reap_decon_intermediates(ds)
-    except Exception as e:  # noqa: BLE001 - leftovers are harmless; the PI's storage triage sees them
+    # leftovers are harmless; the PI's storage triage sees them
+    except Exception as e:  # noqa: BLE001
         log_once(
             ds.dataset_key,
-            f"{ds.dataset_key}: reaping intermediates failed (mip_encode stays done): {e!r}",
+            f"{ds.dataset_key}: reaping intermediates failed "
+            f"(mip_encode stays done): {e!r}",
         )
     _export_for_viewers(ds, dsr_dir, registry)
 
@@ -605,6 +618,60 @@ def _complete_output_for_lost_ticket(
     return None
 
 
+_RECORDED_PSF = (
+    object()
+)  # `_stale_dirs_of`: the PSF the row recorded (None is deskew-only)
+
+
+def _stale_dirs_of(
+    ds: LeafDataset,
+    registry: StatusRegistry,
+    dataset_key: str,
+    psf: Path | None | object = _RECORDED_PSF,
+) -> list[Path]:
+    """The output directories beside which the old output of `dataset_key` was set
+    aside, for the PSF its ticket was made with: `psf` when given, else the one
+    the row recorded at submit time. Raises when they cannot be told."""
+    if psf is _RECORDED_PSF:
+        recorded = registry.get_decon_psf(dataset_key)
+        psf = Path(recorded) if recorded else None
+    return stale_output_dirs_for(ds, psf)  # type: ignore[arg-type]
+
+
+def _kept_copies_note(
+    ds: LeafDataset, registry: StatusRegistry, dataset_key: str
+) -> str:
+    """What a recorded error or log line says about the set-aside copies of the
+    old output that are still on disk (""  if none). Never raises."""
+    try:
+        return kept_copies_note(
+            superseded_copies(_stale_dirs_of(ds, registry, dataset_key))
+        )
+    except Exception as e:  # noqa: BLE001 - a note, not worth failing the record
+        log(f"{dataset_key}: could not look for set-aside copies: {e!r}")
+        return ""
+
+
+def _discard_set_aside_copies(
+    ds: LeafDataset, registry: StatusRegistry, dataset_key: str, psf: Path | None
+) -> None:
+    """A new ticket for the dataset was accepted as `done`: the old output a
+    submit set aside (`<name>.superseded-*`) is no longer needed. Only here is
+    it deleted; an error is logged and never fails the collection."""
+    try:
+        discard_superseded(_stale_dirs_of(ds, registry, dataset_key, psf))
+    except Exception as e:  # noqa: BLE001 - leftovers cost disk, not correctness
+        log(f"{dataset_key}: could not remove set-aside copies: {e!r}")
+
+
+def _is_rows_ticket(
+    registry: StatusRegistry, dataset_key: str, ticket_path: Path
+) -> bool:
+    """Whether `ticket_path` is the ticket the dataset's deskew row records."""
+    row = registry.get_stage(dataset_key, "deskew")
+    return bool(row) and row.get("ticket_path") == str(ticket_path)
+
+
 def _collect_ticket(
     dataset_key: str,
     ticket_path: Path,
@@ -617,6 +684,9 @@ def _collect_ticket(
 ) -> None:
     """One ticket's turn in `_drain_resolved_tickets`; may raise."""
     done, failed = ticket_resolved(ticket_path)
+    # Old output a submit set aside is deleted only below, where a ticket that is
+    # the row's own is accepted as `done`; in every other outcome it is kept.
+    own_ticket = _is_rows_ticket(registry, dataset_key, ticket_path)
     if not (done or failed):
         if ticket_lost(ticket_path):
             del pending[dataset_key]
@@ -626,7 +696,11 @@ def _collect_ticket(
                     dataset_key,
                     "deskew",
                     status="failed",
-                    error=f"ticket lost: {ticket_path.name} is in no petakit_jobs directory",
+                    error=(
+                        f"ticket lost: {ticket_path.name} "
+                        "is in no petakit_jobs directory"
+                    )
+                    + _kept_copies_note(ds, registry, dataset_key),
                 )
                 return
             # The ticket is gone but its work is on disk, complete (a cleared
@@ -635,9 +709,12 @@ def _collect_ticket(
                 dataset_key, "deskew", status="done", output_path=str(dsr_dir)
             )
             log(
-                f"{dataset_key}: ticket {ticket_path.name} is gone but its output is complete; collected"
+                f"{dataset_key}: ticket {ticket_path.name} is gone "
+                "but its output is complete; collected"
             )
             if decon_provenance_matches(registry, dataset_key, current_psf):
+                if own_ticket:
+                    _discard_set_aside_copies(ds, registry, dataset_key, current_psf)
                 _run_mip_encode(ds, registry, mip_fps)
             else:
                 registry.reset_stage(dataset_key, "mip_encode")
@@ -649,7 +726,11 @@ def _collect_ticket(
             dataset_key,
             "deskew",
             status="failed",
-            error=f"MATLAB job failed -- see {ticket_path.parent.parent / 'failed' / ticket_path.name}",
+            error=(
+                "MATLAB job failed -- see "
+                f"{ticket_path.parent.parent / 'failed' / ticket_path.name}"
+            )
+            + _kept_copies_note(ds, registry, dataset_key),
         )
         return
 
@@ -676,12 +757,15 @@ def _collect_ticket(
         log(
             f"{dataset_key}: finished ticket ran with {made_with[1]}, "
             f"current is {current[1]} -- superseded, re-queued"
+            + _kept_copies_note(ds, registry, dataset_key)
         )
         return
 
     registry.finish_stage(
         dataset_key, "deskew", status="done", output_path=str(_dsr_dir_for(ds))
     )
+    if own_ticket:
+        _discard_set_aside_copies(ds, registry, dataset_key, current_psf)
     _run_mip_encode(ds, registry, mip_fps)
 
 
@@ -722,11 +806,13 @@ def _drain_resolved_tickets(
                 current_psf,
                 current,
             )
-        except Exception as e:  # noqa: BLE001 - one bad dataset must never stop the drain
+        # one bad dataset must never stop the drain
+        except Exception as e:  # noqa: BLE001
             pending.pop(dataset_key, None)
             log_once(
                 dataset_key,
-                f"{dataset_key}: collecting {ticket_path.name} failed: {e!r}\n{traceback.format_exc()}",
+                f"{dataset_key}: collecting {ticket_path.name} failed: {e!r}\n"
+                f"{traceback.format_exc()}",
             )
             try:
                 row = registry.get_stage(dataset_key, "deskew") or {}
@@ -736,7 +822,13 @@ def _drain_resolved_tickets(
                     else f"collecting {ticket_path.name} failed"
                 )
                 registry.finish_stage(
-                    dataset_key, "deskew", status="failed", error=f"{what}: {e}"
+                    dataset_key,
+                    "deskew",
+                    status="failed",
+                    error=f"{what}: {e}"
+                    + _kept_copies_note(
+                        dataset_by_key[dataset_key], registry, dataset_key
+                    ),
                 )
             except Exception as e2:  # noqa: BLE001 - recording is best effort
                 log(f"{dataset_key}: could not record the collection failure: {e2!r}")
@@ -1122,6 +1214,28 @@ def watch_backfill(
     paused = False
     live_started = dry_run or discover_only
     while True:
+        if not live_started:
+            # Streamed acquisitions reach the registry (and the dashboard) while
+            # they're acquired, so this starts before the lease check: a service
+            # that (re)starts under a held lease must still follow the acquisition
+            # in progress (see backfill.live_index). Needs the PSF: until it
+            # resolves, log and try again next pass (raising here made the
+            # service exit and restart in a loop).
+            from backfill.live_index import LIVE_TICK_S, start_live_index_thread
+
+            try:
+                start_live_index_thread(
+                    registry_path, roots, decon_psf=resolve_decon_psf(), mip_fps=mip_fps
+                )
+            except FileNotFoundError as e:
+                log(
+                    "ERROR: live index not started, skipping this pass "
+                    f"until the PSF resolves: {e}"
+                )
+                time.sleep(watch_interval_s)
+                continue
+            live_started = True
+            log(f"Live index: following streamed sessions every {LIVE_TICK_S:.0f}s.")
         # Streaming wins: while a live acquisition holds the lease, start no
         # pass at all (its crop/MIP/GPFS work competes with ingest, and the
         # servers won't take backfill tickets anyway). See opym.lanes.
@@ -1136,25 +1250,6 @@ def watch_backfill(
         if paused:
             log("Live lease released: resuming.")
             paused = False
-        if not live_started:
-            # Streamed acquisitions reach the registry (and the dashboard) while
-            # they're acquired, lease or not; see backfill.live_index. Needs the
-            # PSF: until it resolves, log and try again next pass (raising here
-            # made the service exit and restart in a loop).
-            from backfill.live_index import LIVE_TICK_S, start_live_index_thread
-
-            try:
-                start_live_index_thread(
-                    registry_path, roots, decon_psf=resolve_decon_psf(), mip_fps=mip_fps
-                )
-            except FileNotFoundError as e:
-                log(
-                    f"ERROR: live index not started, skipping this pass until the PSF resolves: {e}"
-                )
-                time.sleep(watch_interval_s)
-                continue
-            live_started = True
-            log(f"Live index: following streamed sessions every {LIVE_TICK_S:.0f}s.")
         start = time.monotonic()
         try:
             run_backfill(
