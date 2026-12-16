@@ -332,6 +332,23 @@ def test_an_unrecorded_in_flight_ticket_is_adopted_not_duplicated(zarr_env, pref
     assert zarr_env.reg.get_stage("k", "mip_encode")["status"] == "pending"
 
 
+def test_adopting_a_psf_map_ticket_records_its_psf_ref_not_channel_0s_psf(zarr_env):
+    """A PSF-map ticket's `psf_path` is channel 0's mapped PSF; the dataset's
+    recorded decon PSF must be its `psf_ref` (the `OPYM_DECON_PSF` file), or the
+    next pass reads a provenance mismatch and re-submits it."""
+    mapped = zarr_env.tmp / "psf_488.tif"
+    orphan = _unrecorded_ticket(
+        zarr_env.stage,
+        params={"psf_path": str(mapped), "psf_ref": str(zarr_env.psf.resolve())},
+    )
+
+    assert zarr_env.submit() == orphan
+
+    assert zarr_env.submitted == []
+    assert zarr_env.reg.get_decon_psf("k") == str(zarr_env.psf.resolve())
+    assert zarr_env.reg.get_decon_psf("k") != str(mapped)
+
+
 def test_the_ticket_written_between_precheck_and_lock_is_adopted(zarr_env, monkeypatch):
     """A second worker's ticket appears after this one staged: the locked
     re-check still adopts it instead of writing a second."""
@@ -392,6 +409,56 @@ def test_tiff_decon_without_a_row_refuses_over_an_existing_decon_dir(
 
     assert tiff_env.submitted == []
     assert tiff_env.old_output.read_bytes() == b"old output"
+    row = reg.get_stage("k", "deskew")
+    assert row["status"] == "failed" and "never submitted" in row["error_message"]
+    reg.close()
+
+
+def test_tiff_row_without_a_ticket_sets_the_old_output_aside(tiff_env):
+    """Production has `done` rows with no `ticket_path` (predating the column)
+    but with an `output_path`: that means the pipeline owns the output, so a
+    retune sets it aside (it is not refused): the old `Decon/` is aside during
+    the submit, never deleted before it, and discarded once the new ticket is
+    recorded."""
+    with tiff_env.reg._cursor() as cur:  # finish_stage cannot clear a ticket
+        cur.execute(
+            "UPDATE stage_status SET ticket_path=NULL, output_path='/old/deskew' "
+            "WHERE stage='deskew'"
+        )
+    row = tiff_env.reg.get_stage("k", "deskew")
+    assert row["status"] == "done" and not row["ticket_path"] and row["output_path"]
+
+    assert tiff_env.submit() is not None
+
+    assert len(tiff_env.submitted) == 1
+    during = tiff_env.during[0]
+    assert during["old_output_present"] is False
+    assert len(during["aside"]) == 1, "old Decon/ was not set aside for the submit"
+    assert tiff_env.reg.get_stage("k", "deskew")["status"] == "running"
+    assert not tiff_env.old_output.exists()
+    assert _superseded(tiff_env) == []  # discarded once the new ticket is recorded
+
+
+def test_tiff_failed_row_without_paths_does_not_make_a_hand_run_decon_ours(
+    tiff_env, tmp_path
+):
+    """A never-processed dataset whose first pass failed before submitting (a
+    PSF-map error) has a `failed` deskew row with no ticket and no output path
+    (`finish_stage` COALESCEs both): that row proves nothing about the
+    hand-run `Decon/`, so it is refused, not set aside."""
+    reg = StatusRegistry(tmp_path / "other.sqlite3")
+    reg.register_dataset(
+        "k", root=str(tmp_path), leaf_dir=str(tmp_path), master_file="m"
+    )
+    reg.finish_stage("k", "deskew", status="failed", error="psf map: unmapped channel")
+    row = reg.get_stage("k", "deskew")
+    assert not row["ticket_path"] and not row["output_path"]
+
+    assert pipeline.submit_deskew_ticket(tiff_env.ds, tiff_env.work, reg) is None
+
+    assert tiff_env.submitted == []
+    assert tiff_env.old_output.read_bytes() == b"old output"
+    assert _superseded(tiff_env) == []
     row = reg.get_stage("k", "deskew")
     assert row["status"] == "failed" and "never submitted" in row["error_message"]
     reg.close()

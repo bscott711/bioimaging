@@ -53,14 +53,18 @@ def test_abandoned_pool_workers_exit(tmp_path):
 def _reg_with(tmp_path, keys):
     reg = StatusRegistry(tmp_path / "registry.sqlite3")
     for k in keys:
-        reg.register_dataset(k, root="/r", leaf_dir=f"/r/{k}", master_file=f"/r/{k}/m.tif")
+        reg.register_dataset(
+            k, root="/r", leaf_dir=f"/r/{k}", master_file=f"/r/{k}/m.tif"
+        )
     return reg
 
 
 def test_given_up_datasets_are_skipped(tmp_path, capsys):
     reg = _reg_with(tmp_path, ["good", "hopeless", "flaky"])
     for _ in range(MAX_STAGE_FAILURES):
-        reg.finish_stage("hopeless", "mip_encode", status="failed", error="No MIP TIFFs")
+        reg.finish_stage(
+            "hopeless", "mip_encode", status="failed", error="No MIP TIFFs"
+        )
     reg.finish_stage("flaky", "crop_zarr", status="failed", error="once")
     datasets = [SimpleNamespace(dataset_key=k) for k in ("good", "hopeless", "flaky")]
 

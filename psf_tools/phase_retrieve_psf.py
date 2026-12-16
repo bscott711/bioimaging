@@ -78,6 +78,7 @@ class PhaseRetrievalResult:
 # standard orthonormality relation over the unit disk.
 # ---------------------------------------------------------------------------
 
+
 def noll_to_zern(j):
     """Convert a 1-based Noll index to (radial degree n, azimuthal freq m)."""
     n = 0
@@ -110,7 +111,9 @@ def zernike_noll(j, rho, theta):
 
 
 def _zernike_basis_matrix(rho_support, theta_support, noll_indices):
-    return np.stack([zernike_noll(j, rho_support, theta_support) for j in noll_indices], axis=1)
+    return np.stack(
+        [zernike_noll(j, rho_support, theta_support) for j in noll_indices], axis=1
+    )
 
 
 def fit_zernike_phase(phase, support, basis_matrix):
@@ -128,6 +131,7 @@ def fit_zernike_phase(phase, support, basis_matrix):
 # ---------------------------------------------------------------------------
 # Optics: pupil support, angular-spectrum defocus propagation.
 # ---------------------------------------------------------------------------
+
 
 def _spatial_frequency_grid(ny, nx, xy_pixel_size_um):
     """Returns (fx, fy), each shape (ny, nx), in cycles/micron."""
@@ -156,8 +160,16 @@ def defocus_kernel_stack(ny, nx, z_positions_um, params: PSFModelParams, support
     """Angular-spectrum defocus propagator exp(i*kz*z) for each z position,
     zeroed outside the pupil support (and wherever evanescent)."""
     fx, fy = _spatial_frequency_grid(ny, nx, params.xy_pixel_size_um)
-    kz = 2 * np.pi * np.sqrt(
-        np.clip((params.refractive_index / params.wavelength_um) ** 2 - fx**2 - fy**2, 0, None)
+    kz = (
+        2
+        * np.pi
+        * np.sqrt(
+            np.clip(
+                (params.refractive_index / params.wavelength_um) ** 2 - fx**2 - fy**2,
+                0,
+                None,
+            )
+        )
     )
     z_positions_um = np.asarray(z_positions_um)
     kernels = np.exp(1j * kz[None, :, :] * z_positions_um[:, None, None])
@@ -191,8 +203,14 @@ def simulate_psf_from_pupil(pupil, z_positions_um, params: PSFModelParams):
 # Gerchberg-Saxton / Hanser phase retrieval.
 # ---------------------------------------------------------------------------
 
-def retrieve_pupil_phase(measured_psf, params: PSFModelParams, n_iterations=50,
-                          zernike_regularize=True, noll_indices=DEFAULT_NOLL_INDICES):
+
+def retrieve_pupil_phase(
+    measured_psf,
+    params: PSFModelParams,
+    n_iterations=50,
+    zernike_regularize=True,
+    noll_indices=DEFAULT_NOLL_INDICES,
+):
     """Iteratively fit a pupil function to a measured through-focus PSF stack.
 
     Each iteration: propagate the current pupil estimate to every z-slice,
@@ -251,8 +269,13 @@ def retrieve_pupil_phase(measured_psf, params: PSFModelParams, n_iterations=50,
     )
 
 
-def regenerate_and_save_psf(result: PhaseRetrievalResult, nz, out_tif_path, out_json_path=None,
-                             target_energy=None):
+def regenerate_and_save_psf(
+    result: PhaseRetrievalResult,
+    nz,
+    out_tif_path,
+    out_json_path=None,
+    target_energy=None,
+):
     """Regenerate a smooth, noise-free PSF from the converged pupil (over an
     ``nz``-slice z-grid matching the input) and save it via the same
     ``tifffile.imwrite(..., imagej=True, metadata={"spacing": ...})`` call
@@ -297,6 +320,7 @@ def regenerate_and_save_psf(result: PhaseRetrievalResult, nz, out_tif_path, out_
 # caller ever needs this.
 # ---------------------------------------------------------------------------
 
+
 def _read_dz_from_tif(path):
     with tifffile.TiffFile(str(path)) as tf:
         meta = tf.imagej_metadata or {}
@@ -321,26 +345,44 @@ def default_wavelength_um_for_name(name):
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def _build_arg_parser():
     parser = argparse.ArgumentParser(
         description="Fit a physical pupil-function model to a measured bead PSF via "
-                    "iterative phase retrieval, and regenerate a smooth, noise-free "
-                    "replacement PSF."
+        "iterative phase retrieval, and regenerate a smooth, noise-free "
+        "replacement PSF."
     )
     parser.add_argument("--input-psf", type=Path, required=True)
-    parser.add_argument("--na", type=float, required=True, help="Detection objective NA.")
+    parser.add_argument(
+        "--na", type=float, required=True, help="Detection objective NA."
+    )
     wavelength_group = parser.add_mutually_exclusive_group(required=True)
-    wavelength_group.add_argument("--wavelength-um", type=float,
-                                   help="Emission wavelength of the calibration beads, in microns.")
-    wavelength_group.add_argument("--fluorophore-name", type=str,
-                                   help="Name to match against known fluorophores for a default "
-                                        "emission wavelength (see EMISSION_WAVELENGTH_UM).")
-    parser.add_argument("--n", dest="refractive_index", type=float, required=True,
-                        help="Immersion/mounting medium refractive index.")
+    wavelength_group.add_argument(
+        "--wavelength-um",
+        type=float,
+        help="Emission wavelength of the calibration beads, in microns.",
+    )
+    wavelength_group.add_argument(
+        "--fluorophore-name",
+        type=str,
+        help="Name to match against known fluorophores for a default "
+        "emission wavelength (see EMISSION_WAVELENGTH_UM).",
+    )
+    parser.add_argument(
+        "--n",
+        dest="refractive_index",
+        type=float,
+        required=True,
+        help="Immersion/mounting medium refractive index.",
+    )
     parser.add_argument("--xy-pixel-size-um", type=float, default=XY_PIXEL_SIZE_UM)
-    parser.add_argument("--dz-um", type=float, default=None,
-                        help="PSF z-step in microns. If omitted, read from the input PSF's "
-                             "ImageJ 'spacing' tag.")
+    parser.add_argument(
+        "--dz-um",
+        type=float,
+        default=None,
+        help="PSF z-step in microns. If omitted, read from the input PSF's "
+        "ImageJ 'spacing' tag.",
+    )
     parser.add_argument("--iterations", type=int, default=50)
     parser.add_argument("--zernike-max-noll", type=int, default=11)
     parser.add_argument("--no-zernike-regularize", action="store_true")
@@ -389,7 +431,8 @@ def main(argv=None):
     )
 
     result = retrieve_pupil_phase(
-        measured_psf, params,
+        measured_psf,
+        params,
         n_iterations=args.iterations,
         zernike_regularize=not args.no_zernike_regularize,
         noll_indices=noll_indices,
@@ -401,10 +444,15 @@ def main(argv=None):
         print(f"  Noll {j} (n={n}, m={m}): {c:+.4f}")
     print(f"Final GS residual: {result.residual_history[-1]:.4f}")
 
-    out_psf = args.output_psf or args.input_psf.with_name(args.input_psf.stem + "_phase_retrieved.tif")
+    out_psf = args.output_psf or args.input_psf.with_name(
+        args.input_psf.stem + "_phase_retrieved.tif"
+    )
     out_json = args.output_json or out_psf.with_suffix(".json")
     regenerate_and_save_psf(
-        result, measured_psf.shape[0], out_psf, out_json,
+        result,
+        measured_psf.shape[0],
+        out_psf,
+        out_json,
         target_energy=float(measured_psf.sum()),
     )
     print(f"Saved phase-retrieved PSF to {out_psf} (dz_um={dz_um})")

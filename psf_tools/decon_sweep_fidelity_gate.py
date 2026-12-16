@@ -78,7 +78,9 @@ def main():
     args = ap.parse_args()
 
     for ch in ("C0", "C1"):
-        sweep_tif = args.sweep_root / "stage" / "Decon_prod" / "DSR" / f"Cell_005_{ch}_T000.tif"
+        sweep_tif = (
+            args.sweep_root / "stage" / "Decon_prod" / "DSR" / f"Cell_005_{ch}_T000.tif"
+        )
         prod_tif = PROD_DSR / f"Cell_005_{ch}_T000.tif"
         print(f"\n=== {ch} ===")
         print(f"sweep: {sweep_tif}")

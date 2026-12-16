@@ -42,7 +42,8 @@ def _reblend_movie_composite(dsr_dir: Path, composite_path: Path, fps: float) ->
             f"expected >=2 channels' MIP TIFFs under {mips_dir}, found {len(by_channel)}"
         )
     normalized_stacks = {
-        c: normalize_for_video(load_channel_stack(files)) for c, files in by_channel.items()
+        c: normalize_for_video(load_channel_stack(files))
+        for c, files in by_channel.items()
     }
     write_composite(normalized_stacks, composite_path, fps=fps)
 
@@ -54,7 +55,9 @@ def _reblend_zarr_precropped_poster(dsr_dir: Path, movies_dir: Path) -> None:
     # channel's fsname by stripping the fixed `_MIP_z.tif` suffix instead of
     # re-deriving it from `LeafDataset.channel_zarr_paths` (would require
     # re-running full discovery just for this).
-    fsnames = sorted(p.name.removesuffix("_MIP_z.tif") for p in mips_dir.glob("*_MIP_z.tif"))
+    fsnames = sorted(
+        p.name.removesuffix("_MIP_z.tif") for p in mips_dir.glob("*_MIP_z.tif")
+    )
     if not fsnames:
         raise FileNotFoundError(f"no *_MIP_z.tif files under {mips_dir}")
     build_poster_for_zarr_dataset(dsr_dir, fsnames, movies_dir)
@@ -81,7 +84,9 @@ def reblend_dataset(dsr_dir: Path, movies_dir: Path, fps: float) -> str:
     if composite_candidates:
         _reblend_movie_composite(dsr_dir, composite_candidates[0], fps)
         return "movie composite"
-    channel_movies = [p for p in movies_dir.glob("*.webm") if not p.name.endswith("_composite.webm")]
+    channel_movies = [
+        p for p in movies_dir.glob("*.webm") if not p.name.endswith("_composite.webm")
+    ]
     if channel_movies:
         return "skipped -- single-channel dataset, no composite to re-blend"
     if (movies_dir / "triage_preview.jpg").is_file():
@@ -95,10 +100,13 @@ def main() -> None:
     parser.add_argument("--registry-path", type=Path, default=DEFAULT_REGISTRY_PATH)
     parser.add_argument("--fps", type=float, default=12.0)
     parser.add_argument(
-        "--dataset-key", help="Re-blend only this dataset (default: every finished dataset)"
+        "--dataset-key",
+        help="Re-blend only this dataset (default: every finished dataset)",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="List what would be re-blended, without writing"
+        "--dry-run",
+        action="store_true",
+        help="List what would be re-blended, without writing",
     )
     args = parser.parse_args()
 
@@ -112,11 +120,21 @@ def main() -> None:
         for row in datasets:
             key = row["dataset_key"]
             mip_stage = registry.get_stage(key, "mip_encode")
-            if not mip_stage or mip_stage["status"] != "done" or not mip_stage["output_path"]:
+            if (
+                not mip_stage
+                or mip_stage["status"] != "done"
+                or not mip_stage["output_path"]
+            ):
                 continue
             deskew_stage = registry.get_stage(key, "deskew")
-            if not deskew_stage or deskew_stage["status"] != "done" or not deskew_stage["output_path"]:
-                print(f"[reblend] {key}: skipped -- no completed deskew output_path on record")
+            if (
+                not deskew_stage
+                or deskew_stage["status"] != "done"
+                or not deskew_stage["output_path"]
+            ):
+                print(
+                    f"[reblend] {key}: skipped -- no completed deskew output_path on record"
+                )
                 skipped += 1
                 continue
 

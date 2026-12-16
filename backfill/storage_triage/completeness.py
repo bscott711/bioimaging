@@ -33,13 +33,19 @@ def _read_full(path: Path) -> None:
         raise BlankError(f"blank: every voxel is {lo}")
 
 
-CHECK_VERSION = 3  # bump when the checks change: cached results are keyed on it
+CHECK_VERSION = 4  # bump when the checks change: cached results are keyed on it
 
 
-def _verify_single_volumes(rows: list[tuple[str, int]], root: Path, read) -> tuple[bool, str]:
+def _verify_single_volumes(
+    rows: list[tuple[str, int]], root: Path, read
+) -> tuple[bool, str]:
     """Bead/PSF scans and other one-volume outputs (`bead_GFP_488.ome.tif`):
     every non-MIP TIFF in the final dir is non-empty and decodes."""
-    vols = [(r, s) for r, s in rows if "/" not in r and r.endswith((".tif", ".tiff")) and "_MIP_" not in r]
+    vols = [
+        (r, s)
+        for r, s in rows
+        if "/" not in r and r.endswith((".tif", ".tiff")) and "_MIP_" not in r
+    ]
     if not vols:
         return False, "no *_C#_T#.tif frames or single-volume TIFF in final dir"
     if any(s == 0 for _r, s in vols):
@@ -55,12 +61,16 @@ def _verify_single_volumes(rows: list[tuple[str, int]], root: Path, read) -> tup
 
 
 def verify_tiff_series(
-    rows: list[tuple[str, int]], root: Path, expected_timepoints: int | None, read=_read_full
+    rows: list[tuple[str, int]],
+    root: Path,
+    expected_timepoints: int | None,
+    read=_read_full,
 ) -> tuple[bool, str]:
     """`rows`: (relpath-below-root, size) of the final dir. Requires, per
     channel, contiguous timepoints 0..T-1 with the same T across channels (and
     == the registry's `actual_timepoints` when known), no empty files, and the
-    first and last frame of every channel decodable."""
+    first, middle and last frame of every channel decodable (a zero-filled
+    interior frame is the Globus blank-output class)."""
     frames: dict[int, dict[int, tuple[str, int]]] = defaultdict(dict)
     for rel, size in rows:
         name = rel.rsplit("/", 1)[-1]
@@ -75,7 +85,10 @@ def verify_tiff_series(
     for c, by_t in sorted(frames.items()):
         ts = sorted(by_t)
         if ts != list(range(len(ts))):
-            return False, f"channel {c}: timepoints not contiguous from 0 ({ts[0]}..{ts[-1]}, n={len(ts)})"
+            return (
+                False,
+                f"channel {c}: timepoints not contiguous from 0 ({ts[0]}..{ts[-1]}, n={len(ts)})",
+            )
         if any(s == 0 for _r, s in by_t.values()):
             return False, f"channel {c}: zero-length frame"
         counts.add(len(ts))
@@ -86,13 +99,16 @@ def verify_tiff_series(
         return False, f"{t} timepoints on disk, registry expects {expected_timepoints}"
     try:
         for c, by_t in frames.items():
-            for ti in (0, t - 1):
+            for ti in sorted({0, t // 2, t - 1}):
                 read(root / by_t[ti][0])
     except BlankError as exc:
         return False, f"{exc} (channel {c}, timepoint {ti})"
     except Exception as exc:  # noqa: BLE001 - any decode failure = not verified
         return False, f"unreadable frame: {exc}"
-    return True, f"{len(frames)} channel(s) x {t} timepoints, first/last frame decoded"
+    return (
+        True,
+        f"{len(frames)} channel(s) x {t} timepoints, first/middle/last frame decoded",
+    )
 
 
 MIN_CHUNKS_FOR_UNIFORMITY = 16
@@ -110,7 +126,9 @@ def _blank_by_chunk_sizes(rows: list[tuple[str, int]]) -> str | None:
     return None
 
 
-def _verify_live_progress(root: Path, expected_timepoints: int | None) -> tuple[bool, str] | None:
+def _verify_live_progress(
+    root: Path, expected_timepoints: int | None
+) -> tuple[bool, str] | None:
     """The live lane records completeness in `.opym_live.json`: state, n_t, n_c and
     every (t, c) written. Zarr writers skip all-zero chunks, so the chunk grid
     cannot prove completeness; this file can."""
@@ -125,8 +143,14 @@ def _verify_live_progress(root: Path, expected_timepoints: int | None) -> tuple[
     if want - done:
         return False, f"{len(want - done)} of {len(want)} (t, c) planes never written"
     if expected_timepoints and n_t != expected_timepoints:
-        return False, f"{n_t} timepoints in store, registry expects {expected_timepoints}"
-    return True, f"live store complete: {n_t} timepoints x {n_c} channels recorded written"
+        return (
+            False,
+            f"{n_t} timepoints in store, registry expects {expected_timepoints}",
+        )
+    return (
+        True,
+        f"live store complete: {n_t} timepoints x {n_c} channels recorded written",
+    )
 
 
 def verify_zarr(
@@ -169,16 +193,26 @@ def verify_zarr(
                 break
     for adir, meta in arrays.items():
         shape = meta["shape"]
-        chunks = meta["chunks"] if "chunks" in meta else meta["chunk_grid"]["configuration"]["chunk_shape"]
+        chunks = (
+            meta["chunks"]
+            if "chunks" in meta
+            else meta["chunk_grid"]["configuration"]["chunk_shape"]
+        )
         want = math.prod(math.ceil(s / c) for s, c in zip(shape, chunks, strict=True))
         if chunks_found[adir] != want:
-            return False, f"array {adir or '.'}: {chunks_found[adir]} non-empty chunks, grid needs {want}"
+            return (
+                False,
+                f"array {adir or '.'}: {chunks_found[adir]} non-empty chunks, grid needs {want}",
+            )
     return True, f"{len(arrays)} array(s), chunk grids complete"
 
 
 def verify_final(
-    rows: list[tuple[str, int]], final_root: Path, final_is_zarr: bool,
-    expected_timepoints: int | None, read=_read_full,
+    rows: list[tuple[str, int]],
+    final_root: Path,
+    final_is_zarr: bool,
+    expected_timepoints: int | None,
+    read=_read_full,
 ) -> tuple[bool, str]:
     if not rows:
         return False, "no final files on disk"

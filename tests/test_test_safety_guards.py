@@ -44,8 +44,11 @@ def test_default_submit_queue_is_the_tmp_queue(tmp_path):
     submits = {
         n: inspect.signature(f).parameters["queue_dir"].default
         for n, f in vars(petakit).items()
-        if n.startswith("submit_") and inspect.isfunction(f) and "queue_dir" in inspect.signature(f).parameters
-        and inspect.signature(f).parameters["queue_dir"].default is not inspect.Parameter.empty
+        if n.startswith("submit_")
+        and inspect.isfunction(f)
+        and "queue_dir" in inspect.signature(f).parameters
+        and inspect.signature(f).parameters["queue_dir"].default
+        is not inspect.Parameter.empty
     }
     assert len(submits) >= 3, submits
     for name, default in submits.items():

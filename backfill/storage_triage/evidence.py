@@ -25,14 +25,20 @@ def overall_status(statuses: dict[str, str], signal_flag: str | None) -> str:
     return "in_progress" if vals else "pending"
 
 
-def stage_facts(registry: sqlite3.Connection) -> tuple[dict[str, dict[str, str]], dict[str, str | None]]:
+def stage_facts(
+    registry: sqlite3.Connection,
+) -> tuple[dict[str, dict[str, str]], dict[str, str | None]]:
     stages: dict[str, dict[str, str]] = defaultdict(dict)
     reprocessed: dict[str, str | None] = {}
-    for r in registry.execute("SELECT dataset_key, stage, status, finished_at FROM stage_status"):
+    for r in registry.execute(
+        "SELECT dataset_key, stage, status, finished_at FROM stage_status"
+    ):
         stages[r["dataset_key"]][r["stage"]] = r["status"]
         if r["stage"] in ("deskew", "mip_encode") and r["finished_at"]:
             cur = reprocessed.get(r["dataset_key"])
-            reprocessed[r["dataset_key"]] = max(cur, r["finished_at"]) if cur else r["finished_at"]
+            reprocessed[r["dataset_key"]] = (
+                max(cur, r["finished_at"]) if cur else r["finished_at"]
+            )
     return stages, reprocessed
 
 
@@ -48,7 +54,9 @@ def load_labels(triage_db: Path) -> dict[str, Label]:
         src = "source" if "source" in cols else "'human'"
         return {
             r["dataset_key"]: Label(r["label"], r["source"] or "human", r["updated_at"])
-            for r in conn.execute(f"SELECT dataset_key, label, {src} AS source, updated_at FROM triage")
+            for r in conn.execute(
+                f"SELECT dataset_key, label, {src} AS source, updated_at FROM triage"
+            )
         }
     except sqlite3.Error:
         return {}
@@ -61,7 +69,9 @@ def load_auto(auto_db: Path) -> dict[str, dict]:
     if conn is None:
         return {}
     try:
-        return {r["dataset_key"]: dict(r) for r in conn.execute("SELECT * FROM auto_triage")}
+        return {
+            r["dataset_key"]: dict(r) for r in conn.execute("SELECT * FROM auto_triage")
+        }
     except sqlite3.Error:
         return {}
     finally:
@@ -103,15 +113,25 @@ def load_pinned(path: Path) -> list[str]:
     """One path prefix per line (`#` comments): datasets the PI pins by hand."""
     if not path.exists():
         return []
-    return [l.strip() for l in path.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    return [
+        l.strip()
+        for l in path.read_text().splitlines()
+        if l.strip() and not l.startswith("#")
+    ]
 
 
 def protected_reasons(
-    key: str, leaf_dir: str, seglab: dict[str, list[str]], psf_scans: set[str], pinned: list[str]
+    key: str,
+    leaf_dir: str,
+    seglab: dict[str, list[str]],
+    psf_scans: set[str],
+    pinned: list[str],
 ) -> list[str]:
     reasons = list(seglab.get(key, []))
     leaf = leaf_dir.rstrip("/").rsplit("/", 1)[-1]
     if leaf in psf_scans and "psf" in leaf_dir.lower():
         reasons.append("source scan of an averaged PSF (manifest)")
-    reasons += [f"pinned by PI ({p})" for p in pinned if leaf_dir.startswith(p.rstrip("/"))]
+    reasons += [
+        f"pinned by PI ({p})" for p in pinned if leaf_dir.startswith(p.rstrip("/"))
+    ]
     return reasons

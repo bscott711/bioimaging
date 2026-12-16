@@ -10,15 +10,20 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-MIN_LINK_BYTES = 1 * 2**20       # smaller files never link two datasets (AcqSettings.txt is everywhere)
-MIN_SHARED_FRACTION = 0.5         # of the smaller dataset's raw bytes, to become a candidate pair
+MIN_LINK_BYTES = (
+    1 * 2**20
+)  # smaller files never link two datasets (AcqSettings.txt is everywhere)
+MIN_SHARED_FRACTION = (
+    0.5  # of the smaller dataset's raw bytes, to become a candidate pair
+)
 CHUNK = 8 * 2**20
 
 
@@ -30,7 +35,9 @@ class RawFile:
     size: int
     mtime_ns: int
 
-    def abspath(self, leaf_dir: str, mirror_root: Path, master_file: str | None) -> Path:
+    def abspath(
+        self, leaf_dir: str, mirror_root: Path, master_file: str | None
+    ) -> Path:
         if self.tree == "leaf":
             return Path(leaf_dir) / self.rel
         if self.tree == "mirror":
@@ -42,7 +49,9 @@ class RawFile:
 
 def load_raw(conn: sqlite3.Connection) -> dict[str, list[RawFile]]:
     out: dict[str, list[RawFile]] = defaultdict(list)
-    for r in conn.execute("SELECT dataset_key, tree, rel, size, mtime_ns FROM files WHERE cls='raw'"):
+    for r in conn.execute(
+        "SELECT dataset_key, tree, rel, size, mtime_ns FROM files WHERE cls='raw'"
+    ):
         out[r[0]].append(RawFile(*r))
     return out
 
@@ -62,12 +71,36 @@ def candidate_pairs(raw: dict[str, list[RawFile]]) -> set[tuple[str, str]]:
             continue
         ks = sorted(keys)
         for i, a in enumerate(ks):
-            for b in ks[i + 1:]:
+            for b in ks[i + 1 :]:
                 shared[(a, b)] += size
     return {
-        pair for pair, nbytes in shared.items()
+        pair
+        for pair, nbytes in shared.items()
         if nbytes >= MIN_SHARED_FRACTION * min(total[pair[0]], total[pair[1]])
     }
+
+
+def sharing_pairs(raw: dict[str, list[RawFile]], digest_of) -> set[tuple[str, str]]:
+    """Pairs of datasets that share ANY raw file >= MIN_LINK_BYTES, however small the
+    overlap, PROVEN by an equal (size, sha256). Used to find labelled siblings. An unhashed
+    file never links: equal size alone is not evidence (zarr chunks of one size recur
+    across unrelated datasets), so a link claimed from it would put a false reason in front
+    of the PI. Only candidate-pair datasets are ever hashed, so a partial copy is seen only
+    when its shared file has been hashed."""
+    by_key: dict[tuple[int, str], set[str]] = defaultdict(set)
+    for k, files in raw.items():
+        for f in files:
+            if f.size >= MIN_LINK_BYTES:
+                d = digest_of(f)
+                if d is not None:
+                    by_key[(f.size, d)].add(k)
+    out: set[tuple[str, str]] = set()
+    for owners in by_key.values():
+        ks = sorted(owners)
+        for i, a in enumerate(ks):
+            for b in ks[i + 1 :]:
+                out.add((a, b))
+    return out
 
 
 def clusters(pairs: set[tuple[str, str]]) -> list[set[str]]:
@@ -88,34 +121,130 @@ def clusters(pairs: set[tuple[str, str]]) -> list[set[str]]:
     return list(groups.values())
 
 
-def sha256_file(path: Path) -> str:
+class RateLimiter:
+    """Shared bytes-per-second cap for all hashing threads (`--max-mbps`). Each
+    `acquire(n)` reserves the next n bytes of the budget and sleeps until its slot."""
+
+    def __init__(self, bytes_per_s: float, clock=time.monotonic, sleep=time.sleep):
+        self.rate = float(bytes_per_s)
+        self._clock, self._sleep = clock, sleep
+        self._lock = threading.Lock()
+        self._next = clock()
+
+    def acquire(self, nbytes: int) -> None:
+        with self._lock:
+            now = self._clock()
+            start = max(self._next, now)
+            self._next = start + nbytes / self.rate
+        if start > now:
+            self._sleep(start - now)
+
+
+def sha256_file(path: Path, limiter: RateLimiter | None = None) -> str:
     h = hashlib.sha256()
     with open(path, "rb", buffering=0) as f:
         while chunk := f.read(CHUNK):
+            if limiter is not None:
+                limiter.acquire(len(chunk))
             h.update(chunk)
     return h.hexdigest()
 
 
-def files_to_hash(raw: dict[str, list[RawFile]], pairs: set[tuple[str, str]]) -> list[RawFile]:
+def keeper_file_problems(files: list[tuple[RawFile, Path]], stat=os.stat) -> list[str]:
+    """`os.stat` every file of the copy we keep. The inventory and the hash cache are
+    only claims about the past: a keeper file that is gone, or whose size or mtime moved,
+    no longer proves anything about the copy that relied on it."""
+    out = []
+    for f, p in files:
+        try:
+            st = stat(p)
+        except OSError as exc:
+            out.append(
+                f"kept copy's file is missing or unreadable: {p} ({exc.strerror or exc})"
+            )
+            continue
+        if st.st_size != f.size or st.st_mtime_ns != f.mtime_ns:
+            out.append(f"kept copy's file changed since it was scanned: {p}")
+    return out
+
+
+def alias_problem(
+    keeper_files: list[tuple[RawFile, Path]],
+    member_files: list[tuple[RawFile, Path]],
+    keeper_roots: list[Path],
+    member_roots: list[Path],
+    stat=os.stat,
+) -> str | None:
+    """Two "copies" that are really one: a symlinked or bind-mounted root, or a hardlink
+    farm. Identical hashes then prove nothing, and removing the alias removes the keeper's
+    data. Compare resolved roots (equal or nested) and (st_dev, st_ino) of the raw files."""
+
+    def real(p: Path) -> Path:
+        return Path(os.path.realpath(p))
+
+    kr = [real(r) for r in keeper_roots]
+    for m in (real(r) for r in member_roots):
+        for k in kr:
+            if m == k or m in k.parents or k in m.parents:
+                return f"resolved path {m} overlaps the kept copy's {k}"
+    ids = set()
+    for _f, p in keeper_files:
+        try:
+            st = stat(p)
+        except OSError:
+            continue
+        ids.add((st.st_dev, st.st_ino))
+    for _f, p in member_files:
+        try:
+            st = stat(p)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) in ids:
+            return f"{p} is the same file (device/inode) as one in the kept copy"
+    return None
+
+
+def twin_files(
+    keeper: list[tuple[RawFile, Path]],
+    member: list[tuple[RawFile, Path]],
+    digest_of,
+) -> list[tuple[RawFile, Path]]:
+    """The keeper files that the member's files rely on: same (size, sha256)."""
+    wanted = Counter((f.size, digest_of(f)) for f, _p in member)
+    return [(f, p) for f, p in keeper if (f.size, digest_of(f)) in wanted]
+
+
+def files_to_hash(
+    raw: dict[str, list[RawFile]], pairs: set[tuple[str, str]]
+) -> list[RawFile]:
     """Every raw file of every candidate dataset (small siblings such as the
     metadata txt are needed to prove a copy is a *full* twin)."""
     # whole clusters, smallest first: a cluster is only provable once all of its
     # files are hashed, so finishing small ones early yields suggestions early
-    comps = sorted(clusters(pairs), key=lambda c: (sum(f.size for k in c for f in raw[k]), sorted(c)))
+    comps = sorted(
+        clusters(pairs),
+        key=lambda c: (sum(f.size for k in c for f in raw[k]), sorted(c)),
+    )
     return [f for comp in comps for k in sorted(comp) for f in raw[k]]
 
 
 def hash_missing(
-    conn: sqlite3.Connection, todo: list[tuple[RawFile, Path]], workers: int = 8, log=print,
+    conn: sqlite3.Connection,
+    todo: list[tuple[RawFile, Path]],
+    workers: int = 8,
+    log=print,
     hasher=sha256_file,
 ) -> int:
     """Hash files not yet cached (cache key: path+size+mtime). Resumable."""
     cached = {
-        (r[0], r[1], r[2]) for r in conn.execute("SELECT path, size, mtime_ns FROM hashes")
+        (r[0], r[1], r[2])
+        for r in conn.execute("SELECT path, size, mtime_ns FROM hashes")
     }
     pending = [(f, p) for f, p in todo if (str(p), f.size, f.mtime_ns) not in cached]
     total = sum(f.size for f, _ in pending)
-    log(f"[hash] {len(pending)} files / {total / 2**30:.0f} GiB to hash ({len(todo) - len(pending)} cached)")
+    log(
+        f"[hash] {len(pending)} files / {total / 2**30:.0f} GiB to hash ({len(todo) - len(pending)} cached)"
+    )
     done_bytes = 0
 
     def work(fp):
@@ -134,13 +263,21 @@ def hash_missing(
             n += 1
             done_bytes += f.size
             if digest:
-                for attempt in range(20):   # ride out another writer (report / final checks)
+                for attempt in range(
+                    20
+                ):  # ride out another writer (report / final checks)
                     try:
                         conn.execute(
                             "INSERT OR REPLACE INTO hashes VALUES (?,?,?,?,?)",
-                            (str(p), f.size, f.mtime_ns, digest, datetime.now(UTC).isoformat()),
+                            (
+                                str(p),
+                                f.size,
+                                f.mtime_ns,
+                                digest,
+                                datetime.now(UTC).isoformat(),
+                            ),
                         )
-                        conn.commit()   # never hold the write lock across the next multi-GB read
+                        conn.commit()  # never hold the write lock across the next multi-GB read
                         break
                     except sqlite3.OperationalError as exc:
                         if "locked" not in str(exc) or attempt == 19:
@@ -149,30 +286,40 @@ def hash_missing(
             else:
                 log(f"[hash] skip {p}: {err}")
             if n % 50 == 0:
-                log(f"[hash] {n}/{len(pending)} files, {done_bytes / 2**30:.0f}/{total / 2**30:.0f} GiB")
+                log(
+                    f"[hash] {n}/{len(pending)} files, {done_bytes / 2**30:.0f}/{total / 2**30:.0f} GiB"
+                )
     conn.commit()
     return n
 
 
 def load_hashes(conn: sqlite3.Connection) -> dict[tuple[str, int, int], str]:
-    return {(r[0], r[1], r[2]): r[3] for r in conn.execute("SELECT path, size, mtime_ns, sha256 FROM hashes")}
+    return {
+        (r[0], r[1], r[2]): r[3]
+        for r in conn.execute("SELECT path, size, mtime_ns, sha256 FROM hashes")
+    }
 
 
 @dataclass
 class Relation:
     """b_in_a: every raw file of b has a byte-identical twin in a."""
+
     a: str
     b: str
     b_in_a: bool
     a_in_b: bool
-    pending: int            # files with no hash yet
+    pending: int  # files with no hash yet
     unmatched_b: int
 
 
 def relation(
-    a: str, b: str, raw: dict[str, list[RawFile]], digest_of,
+    a: str,
+    b: str,
+    raw: dict[str, list[RawFile]],
+    digest_of,
 ) -> Relation:
     """`digest_of(RawFile) -> sha256 | None`."""
+
     def digests(k):
         d, missing = defaultdict(int), 0
         for f in raw[k]:

@@ -77,7 +77,16 @@ from opym.decon_config import (  # noqa: E402,F401 - re-exported for existing ca
     resolve_decon_psf,
     ticket_decon_fingerprint,
 )
+from opym.psf_map import PsfMapError, psf_ticket_fields, resolve_channel_psfs
 
+try:
+    from opym.store import once_product
+except (
+    ImportError
+):  # opym before the once roll (D10): it cannot write a once product either
+
+    def once_product(store) -> dict | None:  # type: ignore[misc]
+        return None
 
 class DatasetProcessingError(Exception):
     """Raised for a single dataset's stage failure. Always caught by the
@@ -765,7 +774,7 @@ def _record_submission(
     the finished ticket), so if the settings have changed since, the next pass
     sees the mismatch instead of trusting it."""
     if report.adopted is not None:
-        psf = report.adopted.get("psf_path") or None
+        psf = report.adopted.get("psf_ref") or report.adopted.get("psf_path") or None
         registry.set_decon_psf(ds.dataset_key, str(psf) if psf else None)
         registry.set_decon_params(
             ds.dataset_key, ticket_decon_fingerprint(report.adopted)
@@ -824,6 +833,40 @@ def _live_ticket_to_keep(
     return None
 
 
+def _store_channel_label(name: str) -> str:
+    """The channel label of a store or ticket pattern name: the container
+    extensions removed, so `Volume_001_CF647_638nm.ome.zarr` reads
+    `Volume_001_CF647_638nm` and the PSF map finds its laser line (the
+    parser anchors on the end of the label)."""
+    return name.removesuffix(".zarr").removesuffix(".ome")
+
+
+def _psf_map_ticket_kwargs(decon_psf: Path | None, labels: list[str]) -> dict:
+    """The PSF arguments of a deskew ticket when the per-channel PSF map
+    (`OPYM_DECON_PSF_MAP`) is active, one PSF per label in the order the
+    ticket's channels will have; `{}` without a map (or without decon), so the
+    caller keeps today's single-PSF arguments untouched. Raises `PsfMapError`
+    (or `FileNotFoundError` for a missing map file) when a channel has no PSF:
+    no fallback to `decon_psf` and none to deskew-only."""
+    if decon_psf is None:
+        return {}
+    psfs = resolve_channel_psfs(labels)
+    if psfs is None:
+        return {}
+    return {"psf_paths": psfs, **psf_ticket_fields(labels, decon_psf)}
+
+
+def _fail_deskew_for_psf_map(
+    ds: LeafDataset, registry: StatusRegistry, err: Exception
+) -> None:
+    """Records an unmapped channel (or a bad map) as a failed `deskew` stage,
+    like the z-step guard: the dashboard shows the reason and the dataset is
+    retried every pass, so adding the PSF to the map heals it."""
+    msg = f"no PSF for the channels ({err}); not submitted"
+    log_once(ds.dataset_key, f"{ds.dataset_key}: SKIP -- {msg}")
+    registry.finish_stage(ds.dataset_key, "deskew", status="failed", error=msg)
+
+
 def submit_deskew_ticket(
     ds: LeafDataset, tiff_out_dir: Path, registry: StatusRegistry
 ) -> Path | None:
@@ -845,7 +888,12 @@ def submit_deskew_ticket(
     this stage is already fully done -- the orchestrator's Phase B poller
     uses the returned path to know what to watch; None means "nothing to
     watch, already finished."
+
+    A once product at the standard store (D10) is the result, as on the zarr
+    path: recorded, never cleaned, re-submitted or exported over.
     """
+    if honour_once_product(ds, registry) is not None:
+        return None
     decon_psf = resolve_decon_psf()
     if registry.is_stage_done(ds.dataset_key, "deskew") and decon_provenance_matches(
         registry, ds.dataset_key, decon_psf
@@ -881,17 +929,34 @@ def _stage_and_submit_tiff(
     only once the ticket is admitted and removed once the new one is recorded
     (see `_admitted_submit`), so a deferral or a failed submit loses nothing.
 
-    Requires an existing row, unlike the zarr path. `work_dir` here is the
-    crop stage's output dir, which is also where the older manual `opym` CLI
-    wrote its own `Decon/` -- so with no row at all we cannot tell this
-    pipeline's stale output from a hand-run result that predates it, and
-    moving the latter is not ours to do. A row that records a ticket means this
-    pipeline has submitted for this dataset before and owns what is there. A
-    row without one (the refusal below, or a failure before the submit) proves
-    nothing, so it does not count. With a PSF, no ticketed row and a `Decon/`
-    already there, the ticket would be reused as is by PetaKit5D, so it is
-    refused for a person to look at instead, on every pass.
+    A deskew row that records a `ticket_path` or an `output_path` means this
+    pipeline has handled the dataset before (162 of 890 production `done` rows
+    predate `ticket_path`, but all have `output_path`), so it owns what is on
+    disk and sets it aside as the zarr path does. Unlike the zarr path it needs
+    that evidence: `work_dir` here is the crop stage's output dir, which is
+    also where the older manual `opym` CLI wrote its own `Decon/`, so we cannot
+    tell this pipeline's stale output from a hand-run result that predates it,
+    and moving the latter is not ours to do. A bare row proves nothing:
+    `finish_stage` COALESCEs both paths, so a refusal or a PSF-map failure on a
+    never-processed dataset leaves a `failed` row with neither. With a PSF and
+    a `Decon/` already there, the ticket would be reused as is by PetaKit5D, so
+    it is refused for a person to look at instead; the refusal's own row has no
+    paths, so it persists on every pass.
     """
+    # A legacy OME-TIFF dataset has no wavelength in its channel patterns
+    # (`_C00`, `CamA`), so with a PSF map active it takes the map's `default`
+    # or fails here, before anything below is set aside, refused or submitted.
+    channel_patterns_str = scan_channel_patterns(tiff_out_dir)
+    channel_patterns = (
+        channel_patterns_str.split(", ") if channel_patterns_str else None
+    )
+    try:
+        psf_args = _psf_map_ticket_kwargs(
+            decon_psf, [_store_channel_label(p) for p in channel_patterns or [""]]
+        ) or {"psf_path": decon_psf}
+    except (PsfMapError, FileNotFoundError) as err:
+        _fail_deskew_for_psf_map(ds, registry, err)
+        return None
     try:
         work_dir = resolve_deskew_working_dir(ds.master_file)
     except FileNotFoundError:
@@ -899,7 +964,8 @@ def _stage_and_submit_tiff(
     aside: list[Path] = []
     if work_dir is not None:
         row = registry.get_stage(ds.dataset_key, "deskew")
-        if row and row["ticket_path"]:
+        paths_on_row = dict(row) if row else {}
+        if paths_on_row.get("ticket_path") or paths_on_row.get("output_path"):
             aside = _stale_output_dirs(work_dir, decon_psf)
         elif decon_psf and _is_real_dir(work_dir / "Decon"):
             msg = (
@@ -915,10 +981,6 @@ def _stage_and_submit_tiff(
         ds.master_file, OutputFormat.ZARR
     )  # only used for its metadata_file path
     z_step_um = parse_z_step(paths.metadata_file, default_z_step=GUESSED_Z_STEP_UM)
-    channel_patterns_str = scan_channel_patterns(tiff_out_dir)
-    channel_patterns = (
-        channel_patterns_str.split(", ") if channel_patterns_str else None
-    )
 
     report = SubmitReport()
     ticket_path = _admitted_submit(
@@ -928,7 +990,7 @@ def _stage_and_submit_tiff(
         z_step_um=z_step_um,
         deskew=True,
         rotate=True,
-        psf_path=decon_psf,
+        **psf_args,
         channel_patterns=channel_patterns,
         save_mip=True,
         **deskew_decon_kwargs(decon_psf),
@@ -1396,6 +1458,8 @@ def decon_provenance_matches(registry, dataset_key: str, psf: Path | None) -> bo
     silent-skip failure mode as PetaKit5D's own `if exist(deconFullpath,
     'file')`.
     """
+    if once_row_is_current(registry, dataset_key):
+        return True  # D10: a once product is not ours to redo, whatever the PSF or settings
     recorded_psf = registry.get_decon_psf(dataset_key)
     if recorded_psf != (str(psf) if psf else None):
         return False
@@ -1669,6 +1733,55 @@ def processed_store_for(ds: LeafDataset) -> Path | None:
     return store if is_processed_store(store) else None
 
 
+# Registry `decon_params` of a dataset whose output is a once product
+# (`once:<route_version>`): never equal to `decon_params_fingerprint()`, so
+# only the marker check below makes such a row current.
+ONCE_PARAMS_PREFIX = "once:"
+
+
+def honour_once_product(ds: LeafDataset, registry: StatusRegistry) -> dict | None:
+    """D10: the dataset's standard store is a once product (opym's de-aliasing
+    lane; `opym.store.once_product` reads the marker inside the store). Then
+    the store IS the result: record deskew `done` with it as the output and
+    `decon_params = once:<route_version>`, and return the marker. The caller
+    neither submits, cleans nor exports over it. None when it is not one.
+
+    Stays true across a PSF or parameter change, `OPYM_FULL_DECON_FINGERPRINT`
+    or a later store backfill: the marker, not the registry, decides."""
+    store = processed_store_for(ds)
+    marker = once_product(store) if store is not None else None
+    if marker is None:
+        return None
+    tag = f"{ONCE_PARAMS_PREFIX}{marker.get('route_version', '?')}"
+    row = registry.get_stage(ds.dataset_key, "deskew") or {}
+    if not (
+        row.get("status") == "done"
+        and row.get("output_path") == str(store)
+        and registry.get_decon_params(ds.dataset_key) == tag
+    ):
+        registry.set_decon_params(ds.dataset_key, tag)
+        registry.finish_stage(
+            ds.dataset_key, "deskew", status="done", output_path=str(store)
+        )
+    log_once(
+        ds.dataset_key,
+        f"{ds.dataset_key}: {store.name} is a once product ({tag}), left as it is",
+    )
+    return marker
+
+
+def once_row_is_current(registry, dataset_key: str) -> bool:
+    """A row `honour_once_product` recorded whose store still carries the
+    marker. A store released or replaced since falls back to the normal
+    provenance check (and its `once:` params then mismatch, so it re-submits)."""
+    if not (registry.get_decon_params(dataset_key) or "").startswith(
+        ONCE_PARAMS_PREFIX
+    ):
+        return False
+    out = (registry.get_stage(dataset_key, "deskew") or {}).get("output_path")
+    return bool(out) and once_product(Path(out)) is not None
+
+
 def parse_dsr_frame_names(dsr_dir: Path) -> set[tuple[int, int]]:
     """(channel, timepoint) of every `<prefix>_C<c>_T<t>.tif` DSR frame."""
     out = set()
@@ -1706,6 +1819,8 @@ def submit_zarr_deskew_ticket(ds: LeafDataset, registry: StatusRegistry) -> Path
     `backfill/cli.py`) -- i.e. still fully within `ds.leaf_dir`, never
     colliding with a sibling dataset sharing the same raw directory.
     """
+    if honour_once_product(ds, registry) is not None:
+        return None
     decon_psf = resolve_decon_psf()
     if registry.is_stage_done(ds.dataset_key, "deskew") and decon_provenance_matches(
         registry, ds.dataset_key, decon_psf
@@ -1750,6 +1865,18 @@ def _stage_and_submit_zarr(
                     f"{ds.dataset_key}: not processed -- {store.name} {reason}",
                 )
             return None
+    # Per-channel PSFs from the store names, resolved before the cleanup and
+    # the staging below touch anything (the staging copy is the expensive
+    # step). Store order is the ticket's channel order, which is alphabetical,
+    # not necessarily by wavelength: each store is resolved from its own name.
+    channel_labels = [_store_channel_label(p.name) for p in ds.channel_zarr_paths]
+    try:
+        psf_args = _psf_map_ticket_kwargs(decon_psf, channel_labels) or {
+            "psf_path": decon_psf
+        }
+    except (PsfMapError, FileNotFoundError) as err:
+        _fail_deskew_for_psf_map(ds, registry, err)
+        return None
     data_dir = zarr_deskew_data_dir(ds, decon_psf)
     # Reaching here means neither early return above fired, so we are about to
     # submit -- and therefore what is on disk was produced by a configuration
@@ -1881,7 +2008,7 @@ def _stage_and_submit_zarr(
         z_step_um=z_step_um,
         deskew=True,
         rotate=True,
-        psf_path=decon_psf,
+        **psf_args,
         channel_patterns=channel_patterns,
         save_mip=True,
         **deskew_decon_kwargs(decon_psf),

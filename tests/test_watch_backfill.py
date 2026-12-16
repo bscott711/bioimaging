@@ -15,14 +15,18 @@ from backfill import cli
 
 def test_finish_pending_does_not_wait_in_watch_mode(monkeypatch, tmp_path):
     drained = []
-    monkeypatch.setattr(cli, "_drain_resolved_tickets", lambda p, *a: drained.append(dict(p)))
-    monkeypatch.setattr(cli.time, "sleep", lambda s: pytest.fail("watch pass must not sleep"))
+    monkeypatch.setattr(
+        cli, "_drain_resolved_tickets", lambda p, *a: drained.append(dict(p))
+    )
+    monkeypatch.setattr(
+        cli.time, "sleep", lambda s: pytest.fail("watch pass must not sleep")
+    )
 
     pending = {"never-resolves": tmp_path / "x.json"}
     cli._finish_pending(pending, {}, None, 12.0, wait=False, poll_interval_s=30.0)
 
     assert len(drained) == 1
-    assert "never-resolves" in pending      # left for the next pass to re-collect
+    assert "never-resolves" in pending  # left for the next pass to re-collect
 
 
 def test_finish_pending_waits_in_one_shot_mode(monkeypatch):

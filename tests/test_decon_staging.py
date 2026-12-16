@@ -58,7 +58,12 @@ def _make_4d_store(path: Path, data: np.ndarray) -> Path:
         {
             "axes": [{"name": n} for n in "tzyx"],
             "datasets": [
-                {"path": "p0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}
+                {
+                    "path": "p0",
+                    "coordinateTransformations": [
+                        {"type": "scale", "scale": [1, 1, 1, 1]}
+                    ],
+                }
             ],
         }
     ]
@@ -73,7 +78,9 @@ def two_channel_store(tmp_path):
     stores, volumes = [], {}
     rng = np.random.default_rng(0)
     for c in range(2):
-        data = rng.integers(0, 4000, size=(nt, nz, ny_tilted, nx_coverslip), dtype=np.uint16)
+        data = rng.integers(
+            0, 4000, size=(nt, nz, ny_tilted, nx_coverslip), dtype=np.uint16
+        )
         p = _make_4d_store(tmp_path / f"cell_001_ch{c}.ome.zarr", data)
         stores.append(p)
         volumes[c] = data
@@ -82,7 +89,9 @@ def two_channel_store(tmp_path):
 
 def test_staged_frames_are_oriented_for_decon(two_channel_store):
     stores, volumes, tmp_path = two_channel_store
-    out = build_decon_staging_dir(stores, tmp_path / "decon_stage", dataset_prefix="cell_001")
+    out = build_decon_staging_dir(
+        stores, tmp_path / "decon_stage", dataset_prefix="cell_001"
+    )
 
     staged = tifffile.imread(out / "cell_001_C0_T000.tif")
     assert np.array_equal(staged, orient_zyx_for_decon_tiff(volumes[0][0]))
@@ -94,7 +103,9 @@ def test_staged_names_match_the_channel_patterns_the_ticket_declares(two_channel
     """`submit_zarr_deskew_ticket` declares `_C{i}_T` patterns for a time
     series; PetaKit5D matches them by substring against these filenames."""
     stores, _, tmp_path = two_channel_store
-    out = build_decon_staging_dir(stores, tmp_path / "decon_stage", dataset_prefix="cell_001")
+    out = build_decon_staging_dir(
+        stores, tmp_path / "decon_stage", dataset_prefix="cell_001"
+    )
 
     names = sorted(p.name for p in out.glob("*.tif"))
     assert names == [f"cell_001_C{c}_T{t:03d}.tif" for c in (0, 1) for t in range(3)]
@@ -123,11 +134,16 @@ def test_explicit_timepoints_stage_exactly_those_frames(two_channel_store):
     out = build_decon_staging_dir(
         stores, tmp_path / "decon_stage", dataset_prefix="cell_001", timepoints=[2]
     )
-    assert sorted(p.name for p in out.glob("*.tif")) == ["cell_001_C0_T002.tif", "cell_001_C1_T002.tif"]
+    assert sorted(p.name for p in out.glob("*.tif")) == [
+        "cell_001_C0_T002.tif",
+        "cell_001_C1_T002.tif",
+    ]
     for c in range(2):
         got = tifffile.imread(out / f"cell_001_C{c}_T002.tif")
         np.testing.assert_array_equal(got, orient_zyx_for_decon_tiff(volumes[c][2]))
-        assert not np.array_equal(got, orient_zyx_for_decon_tiff(volumes[c][0]))  # negative control
+        assert not np.array_equal(
+            got, orient_zyx_for_decon_tiff(volumes[c][0])
+        )  # negative control
 
 
 def test_explicit_timepoint_outside_the_store_raises(two_channel_store):
@@ -158,7 +174,9 @@ def test_staging_is_idempotent_and_prunes_stale_frames(two_channel_store):
         "an unchanged frame must not be rewritten"
     )
 
-    build_decon_staging_dir(stores, staging, dataset_prefix="cell_001", max_timepoints=1)
+    build_decon_staging_dir(
+        stores, staging, dataset_prefix="cell_001", max_timepoints=1
+    )
     assert len(list(staging.glob("*.tif"))) == 2
     assert not (staging / "cell_001_C0_T002.tif").exists()
 
@@ -180,8 +198,13 @@ def test_declared_but_unwritten_timepoints_are_skipped(tmp_path):
     for t in (2, 3):
         shutil.rmtree(store / "p0" / str(t))
 
-    out = build_decon_staging_dir((store,), tmp_path / "decon_stage", dataset_prefix="ab")
-    assert sorted(p.name for p in out.glob("*.tif")) == ["ab_C0_T000.tif", "ab_C0_T001.tif"]
+    out = build_decon_staging_dir(
+        (store,), tmp_path / "decon_stage", dataset_prefix="ab"
+    )
+    assert sorted(p.name for p in out.glob("*.tif")) == [
+        "ab_C0_T000.tif",
+        "ab_C0_T001.tif",
+    ]
 
 
 def test_only_one_real_timepoint_uses_single_timepoint_naming(tmp_path):
@@ -206,7 +229,9 @@ def test_only_one_real_timepoint_uses_single_timepoint_naming(tmp_path):
 
     shutil.rmtree(store / "p0" / "1")  # only T000 was ever really written
 
-    out = build_decon_staging_dir((store,), tmp_path / "decon_stage", dataset_prefix="bead_004")
+    out = build_decon_staging_dir(
+        (store,), tmp_path / "decon_stage", dataset_prefix="bead_004"
+    )
     assert [p.name for p in out.glob("*.tif")] == ["bead_004_GFP_488.ome.tif"]
 
 
@@ -222,7 +247,9 @@ def test_zarr_mirror_only_one_real_timepoint_uses_single_timepoint_naming(tmp_pa
 
     shutil.rmtree(store / "p0" / "1")
 
-    out = build_zarr_pyramid_mirror((store,), tmp_path / "zarr_mirror", dataset_prefix="bead_004")
+    out = build_zarr_pyramid_mirror(
+        (store,), tmp_path / "zarr_mirror", dataset_prefix="bead_004"
+    )
     assert [p.name for p in out.iterdir()] == ["bead_004_GFP_488.ome.zarr"]
 
 
@@ -241,7 +268,9 @@ def test_no_tmp_files_survive(two_channel_store):
     would be handed straight back by the skip-if-present check and poison
     every retry."""
     stores, _, tmp_path = two_channel_store
-    out = build_decon_staging_dir(stores, tmp_path / "decon_stage", dataset_prefix="cell_001")
+    out = build_decon_staging_dir(
+        stores, tmp_path / "decon_stage", dataset_prefix="cell_001"
+    )
     assert list(out.glob("*.tmp")) == []
 
 
@@ -267,7 +296,9 @@ def test_decon_psf_enables_a_separate_output_dir(monkeypatch, tmp_path):
     )
 
 
-def test_a_missing_psf_raises_rather_than_silently_skipping_decon(monkeypatch, tmp_path):
+def test_a_missing_psf_raises_rather_than_silently_skipping_decon(
+    monkeypatch, tmp_path
+):
     monkeypatch.setenv("OPYM_DECON_PSF", str(tmp_path / "absent.tif"))
     with pytest.raises(FileNotFoundError):
         resolve_decon_psf()
@@ -302,8 +333,8 @@ def test_reaper_keeps_the_dsr_output(tmp_path, monkeypatch):
     dsr.mkdir(parents=True)
     (decon / "psfgen").mkdir()
     (decon / "psfgen" / "psf_omw.tif").write_bytes(b"psf")
-    (decon / "Cell_001_C0_T000.tif").write_bytes(b"decon frame")   # intermediate
-    (dsr / "Cell_001_C0_T000.tif").write_bytes(b"final DSR")       # the output
+    (decon / "Cell_001_C0_T000.tif").write_bytes(b"decon frame")  # intermediate
+    (dsr / "Cell_001_C0_T000.tif").write_bytes(b"final DSR")  # the output
     (stage / "Cell_001_C0_T000.tif").write_bytes(b"staged input")  # intermediate
 
     psf = tmp_path / "psf.tif"
@@ -374,13 +405,28 @@ class _FakeRegistry(StatusRegistry):
         self._row(dataset_key)["triage"] = kw
 
     def start_stage(self, dataset_key, stage, *, ticket_path=None):
-        self._row(dataset_key)[f"stage:{stage}"] = {"status": "running", "ticket_path": ticket_path}
+        self._row(dataset_key)[f"stage:{stage}"] = {
+            "status": "running",
+            "ticket_path": ticket_path,
+        }
         self.started.append((dataset_key, stage))
 
-    def finish_stage(self, dataset_key, stage, *, status, output_path=None, ticket_path=None, error=None):
+    def finish_stage(
+        self,
+        dataset_key,
+        stage,
+        *,
+        status,
+        output_path=None,
+        ticket_path=None,
+        error=None,
+    ):
         self._row(dataset_key)[f"stage:{stage}"] = {
-            "status": status, "ticket_path": ticket_path, "output_path": output_path,
+            "status": status,
+            "ticket_path": ticket_path,
+            "output_path": output_path,
             "finished_at": datetime.now(timezone.utc).isoformat(),
+            "error_message": error,
         }
 
     def reset_stage(self, dataset_key, stage):
@@ -401,13 +447,18 @@ def test_fake_registry_signatures_match_the_real_one():
         if name.startswith("_") or not callable(fake):
             continue
         real = getattr(StatusRegistry, name, None)
-        assert real is not None, f"_FakeRegistry.{name} does not exist on StatusRegistry"
+        assert real is not None, (
+            f"_FakeRegistry.{name} does not exist on StatusRegistry"
+        )
         real_names = set(inspect.signature(real).parameters)
         fake_names = {
-            n for n, p in inspect.signature(fake).parameters.items()
+            n
+            for n, p in inspect.signature(fake).parameters.items()
             if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         }
-        assert fake_names <= real_names, f"{name}: fake takes {fake_names - real_names} the real one lacks"
+        assert fake_names <= real_names, (
+            f"{name}: fake takes {fake_names - real_names} the real one lacks"
+        )
 
 
 def test_a_parameter_retune_clears_decon_output_from_the_previous_settings(
@@ -504,8 +555,14 @@ def test_legacy_decon_output_is_grandfathered_unless_opted_in(monkeypatch, tmp_p
     registry = _FakeRegistry(
         {
             "legacy": {"decon_psf": str(psf), "decon_params": None},
-            "current": {"decon_psf": str(psf), "decon_params": pipeline.decon_params_fingerprint()},
-            "retuned": {"decon_psf": str(psf), "decon_params": "a0.02_o0.9_h0.8-1.0_d1"},
+            "current": {
+                "decon_psf": str(psf),
+                "decon_params": pipeline.decon_params_fingerprint(),
+            },
+            "retuned": {
+                "decon_psf": str(psf),
+                "decon_params": "a0.02_o0.9_h0.8-1.0_d1",
+            },
             "other-psf": {"decon_psf": "/some/other.tif", "decon_params": None},
         }
     )
@@ -678,7 +735,9 @@ def _resubmission_scenario(two_channel_store, monkeypatch):
         return ticket
 
     monkeypatch.setattr(pipeline, "submit_remote_deskew_job", _fake_submit)
-    old_output = tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    old_output = (
+        tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    )
     old_output.parent.mkdir(parents=True)
     old_output.write_bytes(b"old output")
     ds = SimpleNamespace(
@@ -761,10 +820,13 @@ def test_backfill_tickets_use_the_shared_decon_config(two_channel_store, monkeyp
     assert kw["interp_method"] == "linear"
     assert kw["xy_pixel_size"] == 0.136
     assert kw["dsr_dir_name"] == "DSR_decon"
-    assert (kw["wiener_alpha"], kw["otf_cum_thresh"], kw["hann_win_bounds"]) == (0.20, 0.90, [0.4, 1.0])
+    assert (kw["wiener_alpha"], kw["otf_cum_thresh"], kw["hann_win_bounds"]) == (
+        0.20,
+        0.90,
+        [0.4, 1.0],
+    )
     assert (kw["damp_factor"], kw["edge_erosion"], kw["gpu_decon"]) == (2, 3, True)
     assert pipeline.decon_params_fingerprint() == "a0.2_o0.9_h0.4-1.0_d2"
-
 
 
 # --- hand-off from the live lane (opym.stream.live) -----------------------
@@ -795,8 +857,12 @@ def _live_output(tmp_path, psf, state, frames, **overrides):
 ALL_FRAMES = [(c, t) for c in range(2) for t in range(3)]
 
 
-def test_complete_live_output_marks_deskew_done_without_a_ticket(two_channel_store, monkeypatch):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_complete_live_output_marks_deskew_done_without_a_ticket(
+    two_channel_store, monkeypatch
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     dsr = _live_output(tmp_path, tmp_path / "psf.tif", "complete", ALL_FRAMES)
 
@@ -809,7 +875,9 @@ def test_complete_live_output_marks_deskew_done_without_a_ticket(two_channel_sto
 
 
 def test_running_live_lane_defers_the_batch(two_channel_store, monkeypatch):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     _live_output(tmp_path, tmp_path / "psf.tif", "running", ALL_FRAMES[:2])
 
@@ -827,8 +895,12 @@ def test_running_live_lane_defers_the_batch(two_channel_store, monkeypatch):
         ("complete", ALL_FRAMES, {"decon_params": "a0.02_o0.9_h0.8-1.0_d1"}),
     ],
 )
-def test_unusable_live_output_falls_back_to_batch(two_channel_store, monkeypatch, state, frames, overrides):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_unusable_live_output_falls_back_to_batch(
+    two_channel_store, monkeypatch, state, frames, overrides
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     dsr = _live_output(tmp_path, tmp_path / "psf.tif", state, frames, **overrides)
 
@@ -850,8 +922,12 @@ def _live_processed_store(ds, n_t, n_c, done_t):
     return store
 
 
-def test_complete_live_processed_store_marks_deskew_done(two_channel_store, monkeypatch):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_complete_live_processed_store_marks_deskew_done(
+    two_channel_store, monkeypatch
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     _live_output(tmp_path, tmp_path / "psf.tif", "complete", [])  # status, no TIFFs
     store = _live_processed_store(ds, n_t=3, n_c=2, done_t=range(3))
@@ -863,8 +939,12 @@ def test_complete_live_processed_store_marks_deskew_done(two_channel_store, monk
     assert pipeline.processed_store_for(ds) == store
 
 
-def test_incomplete_live_processed_store_falls_back_to_batch(two_channel_store, monkeypatch):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_incomplete_live_processed_store_falls_back_to_batch(
+    two_channel_store, monkeypatch
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     _live_output(tmp_path, tmp_path / "psf.tif", "complete", [])
     _live_processed_store(ds, n_t=3, n_c=2, done_t=range(2))  # T=2 never landed
@@ -873,14 +953,18 @@ def test_incomplete_live_processed_store_falls_back_to_batch(two_channel_store, 
     assert len(submitted) == 1
 
 
-def test_mip_encode_builds_movies_from_the_processed_store(two_channel_store, monkeypatch):
+def test_mip_encode_builds_movies_from_the_processed_store(
+    two_channel_store, monkeypatch
+):
     """No MIP TIFFs in the one-format pipeline: movies come from the store's
     MIP series, and the viewer export is skipped (the store is the export)."""
     import zarr
 
     from backfill import cli
 
-    pipeline, ds, registry, _submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+    pipeline, ds, registry, _submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     store = _live_processed_store(ds, n_t=3, n_c=2, done_t=range(3))
     registry.finish_stage("k", "deskew", status="done", output_path=str(store))
     mip = zarr.open(str(store / "1" / "0"), mode="r+")
@@ -892,7 +976,10 @@ def test_mip_encode_builds_movies_from_the_processed_store(two_channel_store, mo
 
     movies = pipeline.resolve_output_base(ds.leaf_dir) / "mip_movies"
     names = sorted(p.name for p in movies.iterdir())
-    assert f"{ds.leaf_dir.name}_C0.webm" in names and f"{ds.leaf_dir.name}_composite.webm" in names
+    assert (
+        f"{ds.leaf_dir.name}_C0.webm" in names
+        and f"{ds.leaf_dir.name}_composite.webm" in names
+    )
     assert registry.get_stage("k", "mip_encode")["status"] == "done"
     assert registry._row("k")["triage"]["actual_timepoints"] == 3
     assert exported == []
@@ -907,13 +994,19 @@ def test_mip_encode_ignores_a_stale_live_store_when_batch_deskew_made_the_result
     the card stayed blank. The recorded deskew output decides which to use."""
     from backfill import cli
 
-    pipeline, ds, registry, _submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+    pipeline, ds, registry, _submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _live_processed_store(ds, n_t=3, n_c=2, done_t=[])  # the stream's empty store
     dsr = cli._dsr_dir_for(ds)
     registry.finish_stage("k", "deskew", status="done", output_path=str(dsr))
     built, exported = [], []
-    monkeypatch.setattr(cli, "build_mip_movies_for_dataset", lambda d, *a, **k: built.append(d))
-    monkeypatch.setattr(cli, "find_mip_files", lambda d: {"C0": [1, 2, 3], "C1": [1, 2, 3]})
+    monkeypatch.setattr(
+        cli, "build_mip_movies_for_dataset", lambda d, *a, **k: built.append(d)
+    )
+    monkeypatch.setattr(
+        cli, "find_mip_files", lambda d: {"C0": [1, 2, 3], "C1": [1, 2, 3]}
+    )
     monkeypatch.setattr(cli, "_reap_decon_intermediates", lambda ds: None)
     monkeypatch.setattr(cli, "_export_for_viewers", lambda *a: exported.append(a))
 
@@ -922,7 +1015,9 @@ def test_mip_encode_ignores_a_stale_live_store_when_batch_deskew_made_the_result
     row = registry.get_stage("k", "mip_encode")
     assert row["status"] == "done", row
     assert built == [dsr]
-    assert exported and exported[0][1] == dsr, "the viewer export rebuilds the store from the DSR"
+    assert exported and exported[0][1] == dsr, (
+        "the viewer export rebuilds the store from the DSR"
+    )
     assert registry._row("k")["triage"]["actual_timepoints"] == 3
 
 
@@ -930,23 +1025,35 @@ def _deskewed_with_current_settings(registry, pipeline, psf, finished_at):
     row = registry._row("k")
     row["decon_psf"] = str(psf.resolve())
     row["decon_params"] = pipeline.decon_params_fingerprint()
-    row["stage:deskew"] = {"status": "done", "ticket_path": "old.json", "finished_at": finished_at}
+    row["stage:deskew"] = {
+        "status": "done",
+        "ticket_path": "old.json",
+        "finished_at": finished_at,
+    }
     row["stage:mip_encode"] = {"status": "done"}
 
 
 def _mark_backfilled(store, finished_at):
     (Path(store) / MARKER_NAME).write_text(
-        json.dumps({"format": MARKER_FORMAT, "state": "complete", "finished_at": finished_at})
+        json.dumps(
+            {"format": MARKER_FORMAT, "state": "complete", "finished_at": finished_at}
+        )
     )
 
 
-def test_a_store_completed_by_the_backfill_after_deskew_is_reprocessed(two_channel_store, monkeypatch):
+def test_a_store_completed_by_the_backfill_after_deskew_is_reprocessed(
+    two_channel_store, monkeypatch
+):
     """2026-10-24: the backfill added the live stream's missing timepoint to 5
     runs in place; their deskew was 'done' from the stream's copy, so nothing
     reprocessed them and the dashboard kept the stream's count."""
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
-    _deskewed_with_current_settings(registry, pipeline, tmp_path / "psf.tif", "2026-10-23T20:11:56+00:00")
+    _deskewed_with_current_settings(
+        registry, pipeline, tmp_path / "psf.tif", "2026-10-23T20:11:56+00:00"
+    )
     _mark_backfilled(ds.channel_zarr_paths[0], time.time())
 
     assert pipeline.submit_zarr_deskew_ticket(ds, registry) is not None
@@ -954,10 +1061,16 @@ def test_a_store_completed_by_the_backfill_after_deskew_is_reprocessed(two_chann
     assert registry.get_stage("k", "mip_encode")["status"] == "pending"
 
 
-def test_a_store_backfilled_before_its_deskew_is_left_alone(two_channel_store, monkeypatch):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_a_store_backfilled_before_its_deskew_is_left_alone(
+    two_channel_store, monkeypatch
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
-    _deskewed_with_current_settings(registry, pipeline, tmp_path / "psf.tif", datetime.now(timezone.utc).isoformat())
+    _deskewed_with_current_settings(
+        registry, pipeline, tmp_path / "psf.tif", datetime.now(timezone.utc).isoformat()
+    )
     _mark_backfilled(ds.channel_zarr_paths[0], time.time() - 3600)
 
     assert pipeline.submit_zarr_deskew_ticket(ds, registry) is None
@@ -997,17 +1110,25 @@ def test_store_idle_past_the_window_is_ready(two_channel_store, monkeypatch):
     assert _zarr_store_is_ready(stores[0])
 
 
-def test_staging_refuses_a_store_that_is_still_arriving_and_writes_nothing(two_channel_store, monkeypatch):
+def test_staging_refuses_a_store_that_is_still_arriving_and_writes_nothing(
+    two_channel_store, monkeypatch
+):
     stores, _, tmp_path = two_channel_store
     monkeypatch.setenv("OPYM_ZARR_SETTLE_SECONDS", "900")
     with pytest.raises(FileNotFoundError, match="mid-Globus-transfer"):
-        build_decon_staging_dir(stores, tmp_path / "decon_stage", dataset_prefix="cell_001")
+        build_decon_staging_dir(
+            stores, tmp_path / "decon_stage", dataset_prefix="cell_001"
+        )
     assert not list((tmp_path / "decon_stage").glob("*.tif"))
 
 
-def test_without_the_window_the_same_store_is_staged_negative_control(two_channel_store):
-    stores, _, tmp_path = two_channel_store          # conftest: window off, the old behaviour
-    out = build_decon_staging_dir(stores, tmp_path / "decon_stage", dataset_prefix="cell_001")
+def test_without_the_window_the_same_store_is_staged_negative_control(
+    two_channel_store,
+):
+    stores, _, tmp_path = two_channel_store  # conftest: window off, the old behaviour
+    out = build_decon_staging_dir(
+        stores, tmp_path / "decon_stage", dataset_prefix="cell_001"
+    )
     assert len(list(out.glob("*.tif"))) == 6
 
 
@@ -1018,7 +1139,9 @@ def test_frame_staged_before_the_transfer_finished_is_rebuilt(two_channel_store)
     build_decon_staging_dir(stores, stage, dataset_prefix="cell_001")
     poisoned = stage / "cell_001_C0_T000.tif"
     tifffile.imwrite(poisoned, np.zeros((7, 11, 5), np.uint16))
-    old = store_newest_mtime(stores[0]) - 3600          # staged long before the store's newest chunk
+    old = (
+        store_newest_mtime(stores[0]) - 3600
+    )  # staged long before the store's newest chunk
     os.utime(poisoned, (old, old))
     build_decon_staging_dir(stores, stage, dataset_prefix="cell_001")
     got = tifffile.imread(poisoned)
@@ -1047,16 +1170,27 @@ def _mark(store: Path, **kw) -> None:
     (store / MARKER_NAME).write_text(json.dumps(body))
 
 
-def test_marked_store_is_ready_even_though_it_was_just_written(two_channel_store, monkeypatch):
+def test_marked_store_is_ready_even_though_it_was_just_written(
+    two_channel_store, monkeypatch
+):
     stores, _, _ = two_channel_store
     monkeypatch.setenv("OPYM_ZARR_SETTLE_SECONDS", "900")
-    assert not _zarr_store_is_ready(stores[0])             # unmarked and fresh: still waits
+    assert not _zarr_store_is_ready(stores[0])  # unmarked and fresh: still waits
     _mark(stores[0])
-    assert _zarr_store_is_ready(stores[0])                 # marker: no idle window
+    assert _zarr_store_is_ready(stores[0])  # marker: no idle window
 
 
-@pytest.mark.parametrize("body", [{"format": MARKER_FORMAT + 1, "state": "complete"}, {"format": MARKER_FORMAT, "state": "writing"}, {}])
-def test_a_marker_that_does_not_say_complete_does_not_count(two_channel_store, monkeypatch, body):
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"format": MARKER_FORMAT + 1, "state": "complete"},
+        {"format": MARKER_FORMAT, "state": "writing"},
+        {},
+    ],
+)
+def test_a_marker_that_does_not_say_complete_does_not_count(
+    two_channel_store, monkeypatch, body
+):
     stores, _, _ = two_channel_store
     monkeypatch.setenv("OPYM_ZARR_SETTLE_SECONDS", "900")
     (stores[0] / MARKER_NAME).write_text(json.dumps(body))
@@ -1082,12 +1216,18 @@ def _half_sent(store, lock_age_s):
     os.utime(lock, (t, t))
 
 
-def test_a_store_the_backfill_left_part_way_is_skipped_and_said_once(two_channel_store, monkeypatch, capsys):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_a_store_the_backfill_left_part_way_is_skipped_and_said_once(
+    two_channel_store, monkeypatch, capsys
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     _, _, tmp_path = two_channel_store
     registry._row("k")["stage:deskew"] = {"status": "failed", "ticket_path": None}
     _half_sent(ds.channel_zarr_paths[0], lock_age_s=3600)
-    old_output = tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    old_output = (
+        tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    )
 
     assert pipeline.submit_zarr_deskew_ticket(ds, registry) is None
     assert pipeline.submit_zarr_deskew_ticket(ds, registry) is None
@@ -1099,8 +1239,12 @@ def test_a_store_the_backfill_left_part_way_is_skipped_and_said_once(two_channel
     assert "z step" not in out
 
 
-def test_a_store_the_backfill_is_writing_is_skipped_silently(two_channel_store, monkeypatch, capsys):
-    pipeline, ds, registry, submitted, _ = _resubmission_scenario(two_channel_store, monkeypatch)
+def test_a_store_the_backfill_is_writing_is_skipped_silently(
+    two_channel_store, monkeypatch, capsys
+):
+    pipeline, ds, registry, submitted, _ = _resubmission_scenario(
+        two_channel_store, monkeypatch
+    )
     registry._row("k")["stage:deskew"] = {"status": "failed", "ticket_path": None}
     _half_sent(ds.channel_zarr_paths[0], lock_age_s=5)
 
@@ -1194,19 +1338,25 @@ def test_deskew_only_and_decon_stage_identical_pixels(two_channel_store, monkeyp
     psf = tmp_path / "psf.tif"
     psf.write_bytes(b"psf")
     monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
-    with_psf = build_decon_staging_dir(ds.channel_zarr_paths, tmp_path / "with_psf", dataset_prefix=tmp_path.name)
+    with_psf = build_decon_staging_dir(
+        ds.channel_zarr_paths, tmp_path / "with_psf", dataset_prefix=tmp_path.name
+    )
     assert {p.name for p in with_psf.glob("*.tif")} == set(no_psf)
     for name, arr in no_psf.items():
         assert np.array_equal(arr, tifffile.imread(with_psf / name))
 
 
-def test_deskew_only_resubmit_leaves_an_earlier_decon_result_alone(two_channel_store, monkeypatch):
+def test_deskew_only_resubmit_leaves_an_earlier_decon_result_alone(
+    two_channel_store, monkeypatch
+):
     """Deskew-only now shares decon_stage/ with decon runs, so turning decon
     off must clear its own DSR_nodecon but not delete a Decon/ result."""
     pipeline, ds, registry, submitted, _volumes, tmp_path = _deskew_only_scenario(
         two_channel_store, monkeypatch
     )
-    decon_result = tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    decon_result = (
+        tmp_path / "decon_stage" / "Decon" / "DSR_decon" / "cell_001_C0_T000.tif"
+    )
     decon_result.parent.mkdir(parents=True)
     decon_result.write_bytes(b"deconvolved")
     stale = tmp_path / "decon_stage" / "DSR_nodecon" / "parameters.mat"
@@ -1219,7 +1369,9 @@ def test_deskew_only_resubmit_leaves_an_earlier_decon_result_alone(two_channel_s
     assert not stale.exists(), "stale DSR_nodecon was not cleared"
 
 
-def test_deskew_only_output_is_looked_up_under_decon_stage(two_channel_store, monkeypatch):
+def test_deskew_only_output_is_looked_up_under_decon_stage(
+    two_channel_store, monkeypatch
+):
     from backfill import cli
 
     _pipeline, ds, _registry, _submitted, _volumes, tmp_path = _deskew_only_scenario(
@@ -1228,7 +1380,9 @@ def test_deskew_only_output_is_looked_up_under_decon_stage(two_channel_store, mo
     assert cli._dsr_dir_for(ds) == tmp_path / "decon_stage" / "DSR_nodecon"
 
 
-def test_reaper_drops_deskew_only_staging_and_keeps_the_dsr_output(tmp_path, monkeypatch):
+def test_reaper_drops_deskew_only_staging_and_keeps_the_dsr_output(
+    tmp_path, monkeypatch
+):
     """Staging replaced the mirror for deskew-only, so it must be reaped
     after mip_encode too -- without touching DSR_nodecon or a Decon/ result."""
     from backfill import cli
@@ -1256,4 +1410,225 @@ def test_reaper_drops_deskew_only_staging_and_keeps_the_dsr_output(tmp_path, mon
 
     assert not (stage / "Cell_001_C0_T000.tif").exists(), "staged input kept"
     assert (dsr / "Cell_001_C0_T000.tif").exists(), "DSR_nodecon output was deleted"
-    assert (earlier_decon / "Cell_001_C0_T000.tif").exists(), "earlier decon result was deleted"
+    assert (earlier_decon / "Cell_001_C0_T000.tif").exists(), (
+        "earlier decon result was deleted"
+    )
+
+
+# --- per-channel PSF map (OPYM_DECON_PSF_MAP) -------------------------------
+
+
+def _tif_psf(path, fill=1.0):
+    """A tiny ImageJ PSF carrying a z spacing, which the map validates."""
+    tifffile.imwrite(
+        path,
+        np.full((5, 4, 4), fill, np.float32),
+        imagej=True,
+        metadata={"spacing": 0.1, "unit": "um"},
+    )
+    return path
+
+
+def _psf_map(tmp_path, monkeypatch, *, default=None):
+    """A 488/561/638 map, the default PSF env var and the z-step fallback."""
+    psfs = {
+        str(nm): str(_tif_psf(tmp_path / f"psf_{nm}.tif", fill=float(nm)))
+        for nm in (488, 561, 638)
+    }
+    spec = {"version": 1, "key": "excitation_nm", "psfs": psfs}
+    if default is not None:
+        spec["default"] = str(_tif_psf(tmp_path / "psf_default.tif", fill=9.0))
+    map_file = tmp_path / "psf_map.json"
+    map_file.write_text(json.dumps(spec))
+    ref = _tif_psf(tmp_path / "psf_ref.tif", fill=7.0)
+    monkeypatch.setenv("OPYM_DECON_PSF_MAP", str(map_file))
+    monkeypatch.setenv("OPYM_DECON_PSF", str(ref))
+    monkeypatch.setenv("OPYM_ZARR_DEFAULT_Z_STEP", "0.5")
+    monkeypatch.delenv("OPYM_DECON_REPROCESS_LEGACY", raising=False)
+    return {int(nm): Path(p).resolve() for nm, p in psfs.items()}, ref.resolve()
+
+
+def _zarr_ds(tmp_path, names):
+    stores = [
+        _make_4d_store(tmp_path / n, np.ones((2, 7, 5, 11), np.uint16)) for n in names
+    ]
+    return SimpleNamespace(
+        kind=KIND_ZARR_PRECROPPED,
+        leaf_dir=tmp_path,
+        raw_dir=tmp_path,
+        dataset_key="k",
+        master_file=tmp_path / "raw.ome.tif",
+        channel_zarr_paths=tuple(stores),
+    )
+
+
+def _capture_submit(monkeypatch, tmp_path):
+    from backfill import pipeline
+
+    submitted = []
+
+    def _fake(**kw):
+        submitted.append(kw)
+        ticket = tmp_path / "ticket.json"
+        ticket.write_text("{}")
+        return ticket
+
+    monkeypatch.setattr(pipeline, "submit_remote_deskew_job", _fake)
+    return submitted
+
+
+def test_psf_map_unset_submits_the_single_psf_exactly_as_before(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    psf = tmp_path / "psf.tif"
+    psf.write_bytes(b"psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
+    monkeypatch.delenv("OPYM_DECON_PSF_MAP", raising=False)
+    monkeypatch.setenv("OPYM_ZARR_DEFAULT_Z_STEP", "0.5")
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(
+        tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_mScarlet_561nm.ome.zarr"]
+    )
+
+    pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry())
+
+    (kw,) = submitted
+    assert kw["psf_path"] == psf.resolve()
+    assert not {"psf_paths", "psf_ref", "psf_map_sig", "psf_wavelengths_nm"} & set(kw)
+
+
+def test_psf_map_gives_each_store_its_own_psf_in_store_order(tmp_path, monkeypatch):
+    """`CF647_638nm` sorts before `mNG_488nm`, so store order is NOT wavelength
+    order: the ticket's psf_paths must follow the stores, not ascending nm."""
+    from backfill import pipeline
+
+    psfs, ref = _psf_map(tmp_path, monkeypatch)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    names = ["Volume_001_CF647_638nm.ome.zarr", "Volume_001_mNG_488nm.ome.zarr"]
+    assert names == sorted(names)
+    ds = _zarr_ds(tmp_path, names)
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, registry) is not None
+
+    (kw,) = submitted
+    assert kw["psf_paths"] == [psfs[638], psfs[488]]
+    assert "psf_path" not in kw
+    assert kw["psf_ref"] == str(ref)
+    assert kw["psf_wavelengths_nm"] == [638, 488]
+    assert kw["psf_map_sig"] and registry.get_decon_params("k").endswith(
+        f"_s{kw['psf_map_sig']}"
+    )
+    assert registry.get_decon_psf("k") == str(ref)
+
+
+def test_psf_map_ticket_is_accepted_by_the_real_submitter(tmp_path, monkeypatch):
+    """The kwargs line up with `submit_remote_deskew_job`: psf_paths and
+    channel_patterns one-to-one, psf_path not passed alongside."""
+    from backfill import pipeline
+
+    psfs, ref = _psf_map(tmp_path, monkeypatch)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    real = pipeline.submit_remote_deskew_job
+    monkeypatch.setattr(
+        pipeline,
+        "submit_remote_deskew_job",
+        lambda **kw: real(**{"queue_dir": queue, **kw}),
+    )
+    monkeypatch.setattr(pipeline, "_backfill_lane_closed", lambda ds: False)
+    ds = _zarr_ds(
+        tmp_path,
+        ["Volume_001_mNG_488nm.ome.zarr", "Volume_001_mScarlet_561nm.ome.zarr"],
+    )
+
+    ticket = pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry())
+
+    params = json.loads(ticket.read_text())["parameters"]
+    assert params["psf_paths"] == [str(psfs[488]), str(psfs[561])]
+    assert params["psf_path"] == str(psfs[488])
+    assert params["psf_ref"] == str(ref)
+    assert params["psf_wavelengths_nm"] == [488, 561]
+    assert params["dz_psf"] == pytest.approx(0.1)
+    assert len(params["channel_patterns"]) == 2
+
+
+def test_an_unmapped_channel_fails_the_deskew_stage_and_stages_nothing(
+    tmp_path, monkeypatch
+):
+    from backfill import pipeline
+
+    _psf_map(tmp_path, monkeypatch)  # no default
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_ch1.ome.zarr"])
+    stale = tmp_path / "decon_stage" / "Decon"
+    stale.mkdir(parents=True)
+    (stale / "old.tif").write_bytes(b"previous result")
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, registry) is None
+
+    row = registry.get_stage("k", "deskew")
+    assert row["status"] == "failed"
+    assert "no PSF for the channels" in row["error_message"]
+    assert "cell_001_ch1" in row["error_message"]
+    assert submitted == []
+    assert (stale / "old.tif").exists(), (
+        "cleaned or staged before the channels were resolved"
+    )
+    assert not list((tmp_path / "decon_stage").glob("*.tif"))
+    assert registry.started == []
+
+
+def test_a_map_default_covers_a_store_without_a_wavelength(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    psfs, _ref = _psf_map(tmp_path, monkeypatch, default=True)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    ds = _zarr_ds(tmp_path, ["cell_001_mNG_488nm.ome.zarr", "cell_001_ch1.ome.zarr"])
+
+    assert pipeline.submit_zarr_deskew_ticket(ds, _FakeRegistry()) is not None
+
+    (kw,) = submitted
+    assert kw["psf_paths"] == [psfs[488], (tmp_path / "psf_default.tif").resolve()]
+    assert kw["psf_wavelengths_nm"] == [488, None]
+
+
+def test_tiff_path_with_a_map_needs_the_default_for_wavelength_less_channels(
+    tmp_path, monkeypatch
+):
+    """Legacy OME-TIFF channel patterns (`_C0`) carry no laser line."""
+    from backfill import pipeline
+
+    ds, work = _tiff_dataset(tmp_path)
+    _psf_map(tmp_path, monkeypatch)  # no default
+    submitted = _capture_submit(monkeypatch, tmp_path)
+    registry = _FakeRegistry()
+
+    assert pipeline.submit_deskew_ticket(ds, work, registry) is None
+    assert registry.get_stage("k", "deskew")["status"] == "failed"
+    assert submitted == []
+
+    _psf_map(tmp_path, monkeypatch, default=True)
+    registry = _FakeRegistry()
+    assert pipeline.submit_deskew_ticket(ds, work, registry) is not None
+    (kw,) = submitted
+    assert kw["psf_paths"] == [(tmp_path / "psf_default.tif").resolve()]
+    assert kw["channel_patterns"] == ["_C0"]
+
+
+def test_tiff_path_without_a_map_keeps_the_single_psf(tmp_path, monkeypatch):
+    from backfill import pipeline
+
+    ds, work = _tiff_dataset(tmp_path)
+    psf = tmp_path / "psf.tif"
+    psf.write_bytes(b"psf")
+    monkeypatch.setenv("OPYM_DECON_PSF", str(psf))
+    monkeypatch.delenv("OPYM_DECON_PSF_MAP", raising=False)
+    submitted = _capture_submit(monkeypatch, tmp_path)
+
+    pipeline.submit_deskew_ticket(ds, work, _FakeRegistry())
+
+    (kw,) = submitted
+    assert kw["psf_path"] == psf.resolve()
+    assert "psf_paths" not in kw and "psf_map_sig" not in kw

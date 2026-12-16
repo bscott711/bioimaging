@@ -17,7 +17,15 @@ from backfill.storage_triage import analyze as az
 from backfill.storage_triage import dupes, evidence
 from backfill.storage_triage.completeness import verify_tiff_series, verify_zarr
 from backfill.storage_triage.inventory import (
-    FINAL, INTER, PROV, RAW, UNKNOWN, VIEWER, classify, registry_rows, scan_all,
+    FINAL,
+    INTER,
+    PROV,
+    RAW,
+    UNKNOWN,
+    VIEWER,
+    classify,
+    registry_rows,
+    scan_all,
 )
 from backfill.storage_triage.rules import Facts, Label, decide
 from backfill.storage_triage.store import connect
@@ -27,9 +35,16 @@ OLD = "2026-08-01T00:00:00+00:00"
 
 
 def facts(**kw):
-    base = dict(key="/d/exp/cell", leaf_dir="/d/exp/cell", status="done", signal_flag="ok",
-                discovered_at=OLD, reprocessed_at="2026-09-01T00:00:00+00:00",
-                label=Label("delete", "human", "2026-10-01T00:00:00+00:00"), now=NOW)
+    base = dict(
+        key="/d/exp/cell",
+        leaf_dir="/d/exp/cell",
+        status="done",
+        signal_flag="ok",
+        discovered_at=OLD,
+        reprocessed_at="2026-09-01T00:00:00+00:00",
+        label=Label("delete", "human", "2026-10-01T00:00:00+00:00"),
+        now=NOW,
+    )
     base.update(kw)
     return Facts(**base)
 
@@ -62,12 +77,18 @@ def test_label_older_than_reprocess_needs_reconfirmation():
 
 
 def test_accepted_suggestion_is_not_a_human_decision():
-    v = decide(facts(label=Label("delete", "accepted_suggestion", "2026-10-01T00:00:00+00:00")))
+    v = decide(
+        facts(label=Label("delete", "accepted_suggestion", "2026-10-01T00:00:00+00:00"))
+    )
     assert v.rule == "R1"
 
 
 def test_detector_motion_contradicts_delete():
-    auto = {"suggested_label": "keep", "reason": "motion_detected", "max_activity_score": 0.09}
+    auto = {
+        "suggested_label": "keep",
+        "reason": "motion_detected",
+        "max_activity_score": 0.09,
+    }
     assert decide(facts(auto=auto)).rule == "R1"
 
 
@@ -82,13 +103,17 @@ def test_bead_psf_delete_goes_to_review():
     assert decide(facts(leaf_dir="/d/20260115-YGbeads_in_PDMS/bead_0p1")).rule == "R1"
 
 
-@pytest.mark.parametrize("status", ["running", "in_progress", "reprocessing", "pending"])
+@pytest.mark.parametrize(
+    "status", ["running", "in_progress", "reprocessing", "pending"]
+)
 def test_active_datasets_are_untouchable(status):
     assert decide(facts(status=status)).rule == "P2"
 
 
 def test_new_dataset_inside_settle_window_is_kept():
-    assert decide(facts(discovered_at=(NOW - timedelta(days=3)).isoformat())).rule == "P2"
+    assert (
+        decide(facts(discovered_at=(NOW - timedelta(days=3)).isoformat())).rule == "P2"
+    )
 
 
 def test_bad_signal_without_label_is_review_not_delete():
@@ -105,22 +130,40 @@ def test_keep_label_protects():
 
 
 # ---------------------------------------------------------------- classification
-@pytest.mark.parametrize("parts,is_dir,final,want", [
-    (("cell_MMStack_Pos0.ome.tif",), False, None, RAW),
-    (("cell_MMStack_Pos0_3.ome.tif",), False, None, RAW),
-    (("cell_MMStack_Pos0_metadata.txt",), False, None, RAW),
-    (("AcqSettings.txt",), False, None, RAW),
-    (("master_roi.json",), False, None, PROV),
-    (("mip_movies", "a.webm"), False, None, PROV),
-    (("processed_ngff", "x.zarr", "0", "0.0"), False, None, INTER),
-    (("processed_tiff_series_split", "cell_C0_T000.tif"), False, None, INTER),
-    (("processed_tiff_series_split", "Decon", "DSR_decon", "cell_C0_T000.tif"), False, None, INTER),
-    (("processed_tiff_series_split", "Decon", "MIPs", "cell_C0_T000_MIP_z.tif"), False, None, PROV),
-    (("processed_tiff_series_split", "DSR_nodecon", "cell_C0_T000.tif"), False, None, INTER),
-    (("viewer", "cell_dsr.ome.zarr", "0", "0"), False, None, VIEWER),
-    (("viewer", "viewer_export.json"), False, None, PROV),
-    (("somebody_elses_folder", "thing.bin"), False, None, UNKNOWN),
-])
+@pytest.mark.parametrize(
+    "parts,is_dir,final,want",
+    [
+        (("cell_MMStack_Pos0.ome.tif",), False, None, RAW),
+        (("cell_MMStack_Pos0_3.ome.tif",), False, None, RAW),
+        (("cell_MMStack_Pos0_metadata.txt",), False, None, RAW),
+        (("AcqSettings.txt",), False, None, RAW),
+        (("master_roi.json",), False, None, PROV),
+        (("mip_movies", "a.webm"), False, None, PROV),
+        (("processed_ngff", "x.zarr", "0", "0.0"), False, None, INTER),
+        (("processed_tiff_series_split", "cell_C0_T000.tif"), False, None, INTER),
+        (
+            ("processed_tiff_series_split", "Decon", "DSR_decon", "cell_C0_T000.tif"),
+            False,
+            None,
+            INTER,
+        ),
+        (
+            ("processed_tiff_series_split", "Decon", "MIPs", "cell_C0_T000_MIP_z.tif"),
+            False,
+            None,
+            PROV,
+        ),
+        (
+            ("processed_tiff_series_split", "DSR_nodecon", "cell_C0_T000.tif"),
+            False,
+            None,
+            INTER,
+        ),
+        (("viewer", "cell_dsr.ome.zarr", "0", "0"), False, None, VIEWER),
+        (("viewer", "viewer_export.json"), False, None, PROV),
+        (("somebody_elses_folder", "thing.bin"), False, None, UNKNOWN),
+    ],
+)
 def test_classify(parts, is_dir, final, want):
     assert classify(parts, is_dir, final) == want
 
@@ -128,14 +171,21 @@ def test_classify(parts, is_dir, final, want):
 def test_final_wins_over_everything_below_it():
     final = ("processed_tiff_series_split", "Decon", "DSR_decon")
     assert classify(final + ("cell_C0_T000.tif",), False, final) == FINAL
-    assert classify(("processed_tiff_series_split", "DSR_nodecon", "x.tif"), False, final) == INTER
+    assert (
+        classify(("processed_tiff_series_split", "DSR_nodecon", "x.tif"), False, final)
+        == INTER
+    )
 
 
 # ---------------------------------------------------------------- completeness
 def _tif(p, v=1):
     """v=0 writes an all-zero (blank) volume; anything else writes a real-looking ramp."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    data = np.zeros((2, 4, 4), np.uint16) if v == 0 else (np.arange(32, dtype=np.uint16).reshape(2, 4, 4) + v)
+    data = (
+        np.zeros((2, 4, 4), np.uint16)
+        if v == 0
+        else (np.arange(32, dtype=np.uint16).reshape(2, 4, 4) + v)
+    )
     tifffile.imwrite(p, data)
 
 
@@ -168,7 +218,9 @@ def test_truncated_frame_fails(tmp_path):
     rows = _series(tmp_path)
     f = tmp_path / "cell_C0_T002.tif"
     f.write_bytes(f.read_bytes()[:40])
-    ok, detail = verify_tiff_series([(n, f.stat().st_size if n == f.name else s) for n, s in rows], tmp_path, 3)
+    ok, detail = verify_tiff_series(
+        [(n, f.stat().st_size if n == f.name else s) for n, s in rows], tmp_path, 3
+    )
     assert not ok and "unreadable" in detail
 
 
@@ -204,16 +256,38 @@ def _mk(tmp_path, leaves, final_ok=True):
         final = leaf / "processed_tiff_series_split/Decon/DSR_decon"
         if final_ok:
             _series(final, channels=1, times=2)
-        reg.execute("INSERT INTO datasets VALUES (?,?,?,?,0,?,?,?,?,NULL,NULL,NULL)",
-                    (str(leaf), str(leaf.parent), str(leaf), str(leaf / "cell_MMStack_Pos0.ome.tif"), OLD, "ok", 2, 2))
+        reg.execute(
+            "INSERT INTO datasets VALUES (?,?,?,?,0,?,?,?,?,NULL,NULL,NULL)",
+            (
+                str(leaf),
+                str(leaf.parent),
+                str(leaf),
+                str(leaf / "cell_MMStack_Pos0.ome.tif"),
+                OLD,
+                "ok",
+                2,
+                2,
+            ),
+        )
         for st in ("deskew", "mip_encode"):
-            reg.execute("INSERT INTO stage_status VALUES (?,?,?,?,?,?,NULL,NULL,0)",
-                        (str(leaf), st, "done", OLD, "2026-09-01T00:00:00+00:00", str(final) if st == "deskew" else None))
+            reg.execute(
+                "INSERT INTO stage_status VALUES (?,?,?,?,?,?,NULL,NULL,0)",
+                (
+                    str(leaf),
+                    st,
+                    "done",
+                    OLD,
+                    "2026-09-01T00:00:00+00:00",
+                    str(final) if st == "deskew" else None,
+                ),
+            )
         (leaf / "processed_ngff").mkdir(exist_ok=True)
         (leaf / "processed_ngff/blob.bin").write_bytes(b"0" * 3 * 2**20)
     reg.commit()
     conn = connect(tmp_path / "triage_work.sqlite3")
-    scan_all(conn, registry_rows(reg), tmp_path / "mirror", workers=2, log=lambda *_: None)
+    scan_all(
+        conn, registry_rows(reg), tmp_path / "mirror", workers=2, log=lambda *_: None
+    )
     return reg, conn
 
 
@@ -223,13 +297,32 @@ def _run(tmp_path, reg, conn, hash_it=True, monkeypatch=None, **kw):
     rows = {r["dataset_key"]: r for r in registry_rows(reg)}
     if hash_it:
         raw = dupes.load_raw(conn)
-        todo = [(f, f.abspath(rows[f.dataset_key]["leaf_dir"], tmp_path / "mirror", rows[f.dataset_key]["master_file"]))
-                for f in dupes.files_to_hash(raw, dupes.candidate_pairs(raw))]
+        todo = [
+            (
+                f,
+                f.abspath(
+                    rows[f.dataset_key]["leaf_dir"],
+                    tmp_path / "mirror",
+                    rows[f.dataset_key]["master_file"],
+                ),
+            )
+            for f in dupes.files_to_hash(raw, dupes.candidate_pairs(raw))
+        ]
         dupes.hash_missing(conn, todo, workers=2, log=lambda *_: None)
-    az.check_finals(conn, registry_rows(reg), tmp_path / "mirror", workers=2, log=lambda *_: None)
-    return az.analyze(conn, reg, triage_db=tmp_path / "none.sqlite3", auto_db=tmp_path / "none2.sqlite3",
-                      seg_db=tmp_path / "none3.sqlite3", psf_dir=tmp_path / "nopsf", pinned_file=tmp_path / "none.txt",
-                      mirror_root=tmp_path / "mirror", now=NOW)
+    az.check_finals(
+        conn, registry_rows(reg), tmp_path / "mirror", workers=2, log=lambda *_: None
+    )
+    return az.analyze(
+        conn,
+        reg,
+        triage_db=tmp_path / "none.sqlite3",
+        auto_db=tmp_path / "none2.sqlite3",
+        seg_db=tmp_path / "none3.sqlite3",
+        psf_dir=tmp_path / "nopsf",
+        pinned_file=tmp_path / "none.txt",
+        mirror_root=tmp_path / "mirror",
+        now=NOW,
+    )
 
 
 @pytest.fixture
@@ -241,19 +334,23 @@ def two_copies(tmp_path):
     return a, b
 
 
-def test_identical_copy_is_suggested_and_keeper_is_not(tmp_path, two_copies, monkeypatch):
+def test_identical_copy_is_suggested_and_keeper_is_not(
+    tmp_path, two_copies, monkeypatch
+):
     a, b = two_copies
     reg, conn = _mk(tmp_path, [a, b])
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     dup = [s for s in A.suggestions if s.rule == "DUP1"]
-    assert {s.dataset_key for s in dup} == {str(b)}          # mmfs2 copy goes, lab copy stays
+    assert {s.dataset_key for s in dup} == {str(b)}  # mmfs2 copy goes, lab copy stays
     assert all(s.kept_copy == str(a) for s in dup)
     assert not any(s.dataset_key == str(a) and s.tier == "A1" for s in A.suggestions)
 
 
-def test_same_size_different_bytes_is_not_a_duplicate(tmp_path, two_copies, monkeypatch):
+def test_same_size_different_bytes_is_not_a_duplicate(
+    tmp_path, two_copies, monkeypatch
+):
     a, b = two_copies
-    _raw(b, seed=2)                                           # same name, same size, other content
+    _raw(b, seed=2)  # same name, same size, other content
     reg, conn = _mk(tmp_path, [a, b])
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     assert not [s for s in A.suggestions if s.rule == "DUP1"]
@@ -263,14 +360,16 @@ def test_size_only_comparison_would_call_them_duplicates(tmp_path, two_copies):
     """Negative control: what the old path/size report effectively did."""
     a, b = two_copies
     _raw(b, seed=2)
-    assert (a / "cell_MMStack_Pos0.ome.tif").stat().st_size == (b / "cell_MMStack_Pos0.ome.tif").stat().st_size
+    assert (a / "cell_MMStack_Pos0.ome.tif").stat().st_size == (
+        b / "cell_MMStack_Pos0.ome.tif"
+    ).stat().st_size
 
 
 def test_partial_copy_is_a_subset_only_when_every_file_matches(tmp_path, monkeypatch):
     a = tmp_path / "mmfs1/scratch/jacks.local/microscopy/exp/cell"
     b = tmp_path / "mmfs2/scratch/SDSMT.LOCAL/DataUpload/exp/cell"
     _raw(a, extra=[("cell_MMStack_Pos0_1.ome.tif", 2 * 2**20, 7)])
-    _raw(b)                                                    # the first file only
+    _raw(b)  # the first file only
     reg, conn = _mk(tmp_path, [a, b])
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     assert {s.dataset_key for s in A.suggestions if s.rule == "DUP1"} == {str(b)}
@@ -279,7 +378,14 @@ def test_partial_copy_is_a_subset_only_when_every_file_matches(tmp_path, monkeyp
     reg2 = sqlite3.connect(tmp_path / "registry.sqlite3")
     reg2.row_factory = sqlite3.Row
     conn2 = connect(tmp_path / "triage_work.sqlite3")
-    scan_all(conn2, registry_rows(reg2), tmp_path / "mirror", workers=2, refresh=True, log=lambda *_: None)
+    scan_all(
+        conn2,
+        registry_rows(reg2),
+        tmp_path / "mirror",
+        workers=2,
+        refresh=True,
+        log=lambda *_: None,
+    )
     A2 = _run(tmp_path, reg2, conn2, monkeypatch=monkeypatch)
     assert not [s for s in A2.suggestions if s.rule == "DUP1"]
 
@@ -291,12 +397,23 @@ def test_unhashed_candidates_are_never_suggested(tmp_path, two_copies, monkeypat
     assert not [s for s in A.suggestions if s.tier == "A1"] and A.pending_files > 0
 
 
-def test_duplicate_outputs_held_when_no_final_is_verified(tmp_path, two_copies, monkeypatch):
+def test_duplicate_outputs_held_when_no_final_is_verified(
+    tmp_path, two_copies, monkeypatch
+):
     a, b = two_copies
     reg, conn = _mk(tmp_path, [a, b])
-    for d in (a, b):                                           # break both finals
-        next((d / "processed_tiff_series_split/Decon/DSR_decon").glob("*_T001.tif")).unlink()
-    scan_all(conn, registry_rows(reg), tmp_path / "mirror", workers=2, refresh=True, log=lambda *_: None)
+    for d in (a, b):  # break both finals
+        next(
+            (d / "processed_tiff_series_split/Decon/DSR_decon").glob("*_T001.tif")
+        ).unlink()
+    scan_all(
+        conn,
+        registry_rows(reg),
+        tmp_path / "mirror",
+        workers=2,
+        refresh=True,
+        log=lambda *_: None,
+    )
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     assert not [s for s in A.suggestions if s.tier == "A1"]
     assert any("not verified complete" in n for n in A.notes)
@@ -308,30 +425,56 @@ def test_intermediates_only_suggested_when_final_verified(tmp_path, monkeypatch)
     for d in (good, bad):
         _raw(d, seed=hash(d.name) % 1000)
     reg, conn = _mk(tmp_path, [good, bad])
-    next((bad / "processed_tiff_series_split/Decon/DSR_decon").glob("*_T001.tif")).unlink()
-    scan_all(conn, registry_rows(reg), tmp_path / "mirror", workers=2, refresh=True, log=lambda *_: None)
+    next(
+        (bad / "processed_tiff_series_split/Decon/DSR_decon").glob("*_T001.tif")
+    ).unlink()
+    scan_all(
+        conn,
+        registry_rows(reg),
+        tmp_path / "mirror",
+        workers=2,
+        refresh=True,
+        log=lambda *_: None,
+    )
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     got = {s.dataset_key for s in A.suggestions if s.tier == "A2"}
     assert got == {str(good)}
-    assert all("DSR_decon" not in s.path for s in A.suggestions)    # final is never offered
+    assert all(
+        "DSR_decon" not in s.path for s in A.suggestions
+    )  # final is never offered
 
 
 def test_changed_file_changes_fingerprint(tmp_path, monkeypatch):
     d = tmp_path / "mmfs1/scratch/SDSMT.LOCAL/DataUpload/exp/c"
     _raw(d)
     reg, conn = _mk(tmp_path, [d])
-    before = {s.path: s.fingerprint for s in _run(tmp_path, reg, conn, monkeypatch=monkeypatch).suggestions}
+    before = {
+        s.path: s.fingerprint
+        for s in _run(tmp_path, reg, conn, monkeypatch=monkeypatch).suggestions
+    }
     (d / "processed_ngff/blob.bin").write_bytes(b"1" * 4 * 2**20)
     os.utime(d / "processed_ngff/blob.bin", (1, 1))
-    scan_all(conn, registry_rows(reg), tmp_path / "mirror", workers=2, refresh=True, log=lambda *_: None)
-    after = {s.path: s.fingerprint for s in _run(tmp_path, reg, conn, monkeypatch=monkeypatch).suggestions}
+    scan_all(
+        conn,
+        registry_rows(reg),
+        tmp_path / "mirror",
+        workers=2,
+        refresh=True,
+        log=lambda *_: None,
+    )
+    after = {
+        s.path: s.fingerprint
+        for s in _run(tmp_path, reg, conn, monkeypatch=monkeypatch).suggestions
+    }
     assert before and before != after
 
 
 def test_pre_source_triage_db_labels_are_human(tmp_path):
     p = tmp_path / "triage.sqlite3"
     c = sqlite3.connect(p)
-    c.execute("CREATE TABLE triage (dataset_key TEXT PRIMARY KEY, label TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    c.execute(
+        "CREATE TABLE triage (dataset_key TEXT PRIMARY KEY, label TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
     c.execute("INSERT INTO triage VALUES ('k','delete','2026-10-01T00:00:00+00:00')")
     c.commit()
     assert evidence.load_labels(p)["k"].source == "human"
@@ -339,21 +482,36 @@ def test_pre_source_triage_db_labels_are_human(tmp_path):
 
 def test_verdict_db_marks_redundant_copy(tmp_path, two_copies, monkeypatch):
     from backfill.storage_triage.report import write_verdicts
+
     a, b = two_copies
     reg, conn = _mk(tmp_path, [a, b])
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     write_verdicts(A, tmp_path / "v.sqlite3")
-    got = {r[0]: r[1] for r in sqlite3.connect(tmp_path / "v.sqlite3").execute("SELECT dataset_key, rule FROM verdict")}
+    got = {
+        r[0]: r[1]
+        for r in sqlite3.connect(tmp_path / "v.sqlite3").execute(
+            "SELECT dataset_key, rule FROM verdict"
+        )
+    }
     assert got[str(b)] == "DUP1" and got[str(a)] == "K0"
 
 
-def test_kept_copy_is_chosen_by_raw_bytes_not_by_how_many_outputs_it_has(tmp_path, two_copies, monkeypatch):
+def test_kept_copy_is_chosen_by_raw_bytes_not_by_how_many_outputs_it_has(
+    tmp_path, two_copies, monkeypatch
+):
     """Both copies hold the same acquisition; the mmfs2 copy simply has extra derived
     output. The lab-share copy must still be the one kept."""
     a, b = two_copies
     reg, conn = _mk(tmp_path, [a, b])
     (b / "processed_ngff/extra.bin").write_bytes(b"0" * 6 * 2**20)
-    scan_all(conn, registry_rows(reg), tmp_path / "mirror", workers=2, refresh=True, log=lambda *_: None)
+    scan_all(
+        conn,
+        registry_rows(reg),
+        tmp_path / "mirror",
+        workers=2,
+        refresh=True,
+        log=lambda *_: None,
+    )
     A = _run(tmp_path, reg, conn, monkeypatch=monkeypatch)
     assert {s.dataset_key for s in A.suggestions if s.rule == "DUP1"} == {str(b)}
 
@@ -385,7 +543,9 @@ def test_truncated_single_volume_fails(tmp_path):
 
 def _live_store(tmp_path, state="complete", n_t=2, n_c=2, drop=()):
     done = [[t, c] for t in range(n_t) for c in range(n_c) if (t, c) not in drop]
-    (tmp_path / ".opym_live.json").write_text(json.dumps({"state": state, "n_t": n_t, "n_c": n_c, "done": done}))
+    (tmp_path / ".opym_live.json").write_text(
+        json.dumps({"state": state, "n_t": n_t, "n_c": n_c, "done": done})
+    )
     return [(".opym_live.json", 10)]
 
 
@@ -393,16 +553,24 @@ def test_live_store_complete_even_when_zarr_skipped_empty_chunks(tmp_path):
     """The 15 live-lane finals: sparse chunk grids are normal (all-zero chunks are not written)."""
     (tmp_path / "0").mkdir()
     (tmp_path / "0/.zarray").write_text(json.dumps({"shape": [4, 4], "chunks": [2, 2]}))
-    rows = _live_store(tmp_path) + [("0/.zarray", 10), ("0/0.0", 5)]       # 1 of 4 chunks present
+    rows = _live_store(tmp_path) + [
+        ("0/.zarray", 10),
+        ("0/0.0", 5),
+    ]  # 1 of 4 chunks present
     assert verify_zarr(rows, tmp_path, 2)[0]
     (tmp_path / ".opym_live.json").unlink()
-    assert not verify_zarr([("0/.zarray", 10), ("0/0.0", 5)], tmp_path)[0]    # no progress file: held
+    assert not verify_zarr([("0/.zarray", 10), ("0/0.0", 5)], tmp_path)[
+        0
+    ]  # no progress file: held
 
 
-@pytest.mark.parametrize("kw,needle", [
-    (dict(state="writing"), "not complete"),
-    (dict(drop=((1, 1),)), "never written"),
-])
+@pytest.mark.parametrize(
+    "kw,needle",
+    [
+        (dict(state="writing"), "not complete"),
+        (dict(drop=((1, 1),)), "never written"),
+    ],
+)
 def test_live_store_incomplete_is_not_verified(tmp_path, kw, needle):
     ok, detail = verify_zarr(_live_store(tmp_path, **kw), tmp_path, 2)
     assert not ok and needle in detail
@@ -436,14 +604,20 @@ def test_one_blank_channel_among_good_ones_is_not_verified(tmp_path):
 
 def test_single_blank_volume_is_not_verified(tmp_path):
     _tif(tmp_path / "bead.ome.tif", v=0)
-    ok, detail = verify_tiff_series([("bead.ome.tif", (tmp_path / "bead.ome.tif").stat().st_size)], tmp_path, 1)
+    ok, detail = verify_tiff_series(
+        [("bead.ome.tif", (tmp_path / "bead.ome.tif").stat().st_size)], tmp_path, 1
+    )
     assert not ok and "blank" in detail
 
 
 def test_live_store_marked_complete_but_all_zero_is_not_verified(tmp_path):
     (tmp_path / "0").mkdir()
     (tmp_path / "0/.zarray").write_text(json.dumps({"shape": [4, 4], "chunks": [2, 2]}))
-    rows = _live_store(tmp_path) + [("0/.zarray", 10)] + [(f"0/{i}.{j}", 33936) for i in range(5) for j in range(5)]
+    rows = (
+        _live_store(tmp_path)
+        + [("0/.zarray", 10)]
+        + [(f"0/{i}.{j}", 33936) for i in range(5) for j in range(5)]
+    )
     ok, detail = verify_zarr(rows, tmp_path, 2)
     assert not ok and "blank" in detail and "33936" in detail
 
@@ -451,5 +625,13 @@ def test_live_store_marked_complete_but_all_zero_is_not_verified(tmp_path):
 def test_real_looking_chunk_sizes_are_not_called_blank(tmp_path):
     (tmp_path / "0").mkdir()
     (tmp_path / "0/.zarray").write_text(json.dumps({"shape": [4, 4], "chunks": [2, 2]}))
-    rows = _live_store(tmp_path) + [("0/.zarray", 10)] + [(f"0/{i}.{j}", 700_000 + 31 * (5 * i + j)) for i in range(5) for j in range(5)]
+    rows = (
+        _live_store(tmp_path)
+        + [("0/.zarray", 10)]
+        + [
+            (f"0/{i}.{j}", 700_000 + 31 * (5 * i + j))
+            for i in range(5)
+            for j in range(5)
+        ]
+    )
     assert verify_zarr(rows, tmp_path, 2)[0]

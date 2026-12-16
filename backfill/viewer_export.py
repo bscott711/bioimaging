@@ -39,15 +39,24 @@ import tifffile
 # timepoint by timepoint during acquisition; see export_for_viewers.
 from opym import ome_zarr_writer  # noqa: E402
 from opym.ome_zarr_writer import DSR_VOXEL_UM, PYRAMID_LEVELS  # noqa: E402,F401
-from opym.store import dsr_store_name  # noqa: E402
+from opym.store import dsr_store_name, image_group  # noqa: E402
 from opym.stream.live import channel_label as live_channel_label  # noqa: E402
 
 from opym import timeline  # noqa: E402
 
+try:
+    from opym.store import once_product
+except (
+    ImportError
+):  # opym before the once roll (D10): it cannot write a once product either
+
+    def once_product(store) -> dict | None:  # type: ignore[misc]
+        return None
+
+
 logger = logging.getLogger(__name__)
 
 _FRAME_RE = re.compile(r"^(?P<prefix>.+)_C(?P<c>\d+)_T(?P<t>\d+)\.tif$")
-
 
 
 OUTPUT_FORMATS = ("tiff", "ome-zarr", "both")
@@ -89,7 +98,9 @@ def channel_label(zarr_name: str) -> str:
     return live_channel_label(zarr_name.removesuffix(".zarr").removesuffix(".ome"))
 
 
-def stamp_ome_tiff(path: Path, *, voxel_um: float = DSR_VOXEL_UM, channel: str | None = None) -> bool:
+def stamp_ome_tiff(
+    path: Path, *, voxel_um: float = DSR_VOXEL_UM, channel: str | None = None
+) -> bool:
     """Rewrite one DSR frame as an OME-TIFF carrying its voxel size.
 
     Returns False if the file already has an OME block, so a re-run over a
@@ -110,24 +121,33 @@ def stamp_ome_tiff(path: Path, *, voxel_um: float = DSR_VOXEL_UM, channel: str |
 
     meta = {
         "axes": "ZYX",
-        "PhysicalSizeX": voxel_um, "PhysicalSizeXUnit": "µm",
-        "PhysicalSizeY": voxel_um, "PhysicalSizeYUnit": "µm",
-        "PhysicalSizeZ": voxel_um, "PhysicalSizeZUnit": "µm",
+        "PhysicalSizeX": voxel_um,
+        "PhysicalSizeXUnit": "µm",
+        "PhysicalSizeY": voxel_um,
+        "PhysicalSizeYUnit": "µm",
+        "PhysicalSizeZ": voxel_um,
+        "PhysicalSizeZUnit": "µm",
     }
     if channel:
         meta["Channel"] = {"Name": channel}
 
     try:
         compression = tifffile.COMPRESSION(src_compression).name
-    except ValueError:                      # unknown codec: keep the pixels, drop the codec
+    except ValueError:  # unknown codec: keep the pixels, drop the codec
         compression = None
     if compression == "NONE":
         compression = None
 
     tmp = path.with_suffix(".tmp.ome.tif")
-    tifffile.imwrite(tmp, data, ome=True, metadata=meta, compression=compression,
-                     resolution=(1.0 / voxel_um, 1.0 / voxel_um),
-                     resolutionunit="MICROMETER")
+    tifffile.imwrite(
+        tmp,
+        data,
+        ome=True,
+        metadata=meta,
+        compression=compression,
+        resolution=(1.0 / voxel_um, 1.0 / voxel_um),
+        resolutionunit="MICROMETER",
+    )
     os.replace(tmp, path)
     return True
 
@@ -167,21 +187,32 @@ def write_ome_zarr(
     tmp_path = out_path.with_name(out_path.name + ".tmp")
     if tmp_path.exists():
         import shutil
+
         shutil.rmtree(tmp_path)
     labels = channel_labels or [f"C{c}" for c in channels]
     ome_zarr_writer.create_store(
-        tmp_path, n_t=len(times), n_c=len(channels), shape_zyx=(nz, ny, nx), dtype=dtype,
-        channel_labels=labels, voxel_um=voxel_um, levels=levels, time_interval_s=time_interval_s,
+        tmp_path,
+        n_t=len(times),
+        n_c=len(channels),
+        shape_zyx=(nz, ny, nx),
+        dtype=dtype,
+        channel_labels=labels,
+        voxel_um=voxel_um,
+        levels=levels,
+        time_interval_s=time_interval_s,
     )
     for ti, t in enumerate(times):
         for ci, c in enumerate(channels):
             src = frames.get((c, t))
             if src is None:
-                continue                       # ragged series: leave zeros
+                continue  # ragged series: leave zeros
             ome_zarr_writer.write_timepoint(tmp_path, ti, ci, tifffile.imread(src))
     ome_zarr_writer.write_progress(
-        tmp_path, n_t=len(times), n_c=len(channels),
-        done=[[times.index(t), channels.index(c)] for c, t in frames], state="complete",
+        tmp_path,
+        n_t=len(times),
+        n_c=len(channels),
+        done=[[times.index(t), channels.index(c)] for c, t in frames],
+        state="complete",
     )
     # The store is named after its final path, not the .tmp one it was built at.
     root = zarr.open_group(str(tmp_path), mode="r+")
@@ -194,6 +225,7 @@ def write_ome_zarr(
 
     if out_path.exists():
         import shutil
+
         shutil.rmtree(out_path)
     os.replace(tmp_path, out_path)
     return out_path
@@ -224,7 +256,9 @@ def write_chimerax_script(
         if len(times) == 1 and not _FRAME_RE.match(frames[(c, min(times))].name):
             lines.append(f'open "{frames[(c, min(times))].resolve()}"')
             continue
-        lines.append(f'open "{Path(dsr_dir).resolve()}/*_C{c}_T*.tif" format imagestack vseries true')
+        lines.append(
+            f'open "{Path(dsr_dir).resolve()}/*_C{c}_T*.tif" format imagestack vseries true'
+        )
     lines.append("volume all style surface")
     out_path = Path(out_path)
     out_path.write_text("\n".join(lines) + "\n")
@@ -240,7 +274,11 @@ def _record_times(zarr_path: Path, raw_stores=None) -> str:
     over them.
     """
     try:
-        raws = list(raw_stores) if raw_stores is not None else timeline.raw_stores_for(zarr_path)
+        raws = (
+            list(raw_stores)
+            if raw_stores is not None
+            else timeline.raw_stores_for(zarr_path)
+        )
         if not timeline.sync_processed(zarr_path, raws):
             return "no real times in the raw stores" if raws else "no raw stores found"
         rec = timeline.read_times(zarr_path)
@@ -268,10 +306,13 @@ def export_for_viewers(
     OME-Zarr (napari), and "ome-zarr" builds the OME-Zarr and then removes the
     DSR TIFF frames -- each only after its zarr copy reads back identical, so
     a failed or partial export never costs the only copy of the result.
-    PetaKit5D's MIPs are left alone in every mode.
+    PetaKit5D's MIPs are left alone in every mode, and so is a once product
+    at the store's path (`opym.store.once_product`).
     """
     if output_format not in OUTPUT_FORMATS:
-        raise ValueError(f"output_format must be one of {OUTPUT_FORMATS}, got {output_format!r}")
+        raise ValueError(
+            f"output_format must be one of {OUTPUT_FORMATS}, got {output_format!r}"
+        )
     dsr_dir, out_dir = Path(dsr_dir), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = parse_dsr_frames(dsr_dir, single_names)
@@ -289,24 +330,50 @@ def export_for_viewers(
             if stamp_ome_tiff(p, voxel_um=voxel_um, channel=label):
                 stamped += 1
 
-    summary: dict = {"frames": len(frames), "stamped": stamped,
-                     "output_format": output_format, "voxel_um": voxel_um}
-    if output_format in ("ome-zarr", "both"):
+    summary: dict = {
+        "frames": len(frames),
+        "stamped": stamped,
+        "output_format": output_format,
+        "voxel_um": voxel_um,
+    }
+    # A once product (D10) is a different pixel product at this path, never a copy of
+    # these frames: it is not rebuilt, its times are its own, and no TIFF is removed
+    # against it (the frames are then the legacy DSR's only copy).
+    once = once_product(zarr_out) if output_format in ("ome-zarr", "both") else None
+    if once is not None:
+        logger.info(
+            "%s is a once product (%s); left as it is",
+            zarr_out,
+            once.get("route_version"),
+        )
+        summary["ome_zarr"] = str(zarr_out)
+        summary["ome_zarr_once_product"] = once.get("route_version")
+    elif output_format in ("ome-zarr", "both"):
         if reuse_store:
             summary["ome_zarr"] = str(zarr_out)
-            summary["ome_zarr_reused"] = True   # e.g. built live, during acquisition
+            summary["ome_zarr_reused"] = True  # e.g. built live, during acquisition
         else:
-            zarr_path = write_ome_zarr(dsr_dir, zarr_out,
-                                       voxel_um=voxel_um, channel_labels=channel_labels,
-                                       single_names=single_names)
+            zarr_path = write_ome_zarr(
+                dsr_dir,
+                zarr_out,
+                voxel_um=voxel_um,
+                channel_labels=channel_labels,
+                single_names=single_names,
+            )
             summary["ome_zarr"] = str(zarr_path)
         summary["times"] = _record_times(zarr_out, raw_stores)
     if output_format in ("tiff", "both"):
-        cxc_path = write_chimerax_script(dsr_dir, out_dir / f"{name}_dsr.cxc",
-                                         voxel_um=voxel_um, single_names=single_names)
+        cxc_path = write_chimerax_script(
+            dsr_dir,
+            out_dir / f"{name}_dsr.cxc",
+            voxel_um=voxel_um,
+            single_names=single_names,
+        )
         summary["chimerax"] = str(cxc_path)
-    if output_format == "ome-zarr":
-        summary["removed_tiffs"] = remove_frames_verified(frames, Path(summary["ome_zarr"]))
+    if output_format == "ome-zarr" and once is None:
+        summary["removed_tiffs"] = remove_frames_verified(
+            frames, Path(summary["ome_zarr"])
+        )
 
     (out_dir / "viewer_export.json").write_text(json.dumps(summary, indent=1))
     return summary
@@ -318,9 +385,9 @@ def store_is_current(zarr_path: Path, frames: dict[tuple[int, int], Path]) -> bo
     every frame written, the same full-resolution shape, and no frame newer
     than the store's last progress write (a reprocessed dataset's new frames
     always force a rebuild). The live lane builds such a store during
-    acquisition; so does a previous run of this export."""
-    import zarr
-
+    acquisition; so does a previous run of this export. Level 0 is read
+    layout-aware (`opym.store.image_group`): in a processed store root["0"] is
+    the DSR series group, its level-0 array is root["0"]["0"]."""
     progress = ome_zarr_writer.read_progress(zarr_path)
     if not progress or progress.get("state") != "complete" or not frames:
         return False
@@ -332,7 +399,7 @@ def store_is_current(zarr_path: Path, frames: dict[tuple[int, int], Path]) -> bo
     if progress.get("done") != want:
         return False
     try:
-        level0 = zarr.open_group(str(zarr_path), mode="r")["0"]
+        level0 = image_group(zarr_path)["0"]
         first = frames[(channels[0], times[0])]
         with tifffile.TiffFile(first) as tf:
             frame_shape = tuple(tf.series[0].shape)
@@ -360,7 +427,9 @@ def remove_frames_verified(frames: dict[tuple[int, int], Path], zarr_path: Path)
         vol = tifffile.imread(p)
         stored = level0[times.index(t), channels.index(c)]
         if stored.shape != vol.shape or not np.array_equal(stored, vol):
-            raise RuntimeError(f"OME-Zarr copy of {p.name} does not match -- keeping the TIFFs")
+            raise RuntimeError(
+                f"OME-Zarr copy of {p.name} does not match -- keeping the TIFFs"
+            )
         p.unlink()
         removed += 1
     return removed

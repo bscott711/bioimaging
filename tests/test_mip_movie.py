@@ -64,7 +64,10 @@ def test_composite_poster_of_two_channels_is_green_and_magenta(tmp_path):
 
     bright = np.full((1, 8, 8), 255, np.uint8)
     dark = np.zeros((1, 8, 8), np.uint8)
-    for stacks, expect in (({0: bright, 1: dark}, (0, 255, 0)), ({0: dark, 1: bright}, (255, 0, 255))):
+    for stacks, expect in (
+        ({0: bright, 1: dark}, (0, 255, 0)),
+        ({0: dark, 1: bright}, (255, 0, 255)),
+    ):
         out = tmp_path / f"c{expect[0]}.webm"
         poster = write_composite(stacks, out)[1]
         px = iio.imread(poster)[4, 4]

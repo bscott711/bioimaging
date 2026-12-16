@@ -1,0 +1,94 @@
+{
+  "tiff_key": {
+    "decon_params": "a0.2_o0.9_h0.4-1.0_d2",
+    "decon_psf": "<TMP>/psf.tif",
+    "deskew_status": "running"
+  },
+  "tiff_ticket": {
+    "baseName": "cell_MMStack_Pos0*",
+    "dataDir": "<TMP>/tiff_leaf/cell_MMStack_Pos0",
+    "jobType": "deskew",
+    "parameters": {
+      "channel_patterns": [
+        "_C0",
+        "_C1"
+      ],
+      "damp_factor": 2.0,
+      "decon_iter": 2,
+      "deskew": true,
+      "ds_dir_name": "DS",
+      "dsr_dir_name": "DSR_decon",
+      "dz_psf": 0.1,
+      "edge_erosion": 3,
+      "gpu_decon": true,
+      "hann_win_bounds": [
+        0.4,
+        1.0
+      ],
+      "input_axis_order": "yxz",
+      "interp_method": "linear",
+      "objective_scan": false,
+      "otf_cum_thresh": 0.9,
+      "output_axis_order": "yxz",
+      "psf_path": "<TMP>/psf.tif",
+      "psf_stamp": "20-1700000000",
+      "reverse": true,
+      "rl_method": "omw",
+      "rotate": true,
+      "run_decon": true,
+      "save_mip": true,
+      "sheet_angle_deg": 60.0,
+      "wiener_alpha": 0.2,
+      "xy_pixel_size": 0.136,
+      "z_stage_scan": false,
+      "z_step_um": 0.3,
+      "zarr_input": false
+    }
+  },
+  "zarr_key": {
+    "decon_params": "a0.2_o0.9_h0.4-1.0_d2",
+    "decon_psf": "<TMP>/psf.tif",
+    "deskew_status": "running"
+  },
+  "zarr_ticket": {
+    "baseName": "decon_stage*",
+    "dataDir": "<TMP>/zarr_leaf/decon_stage",
+    "jobType": "deskew",
+    "parameters": {
+      "channel_patterns": [
+        "_C0_T",
+        "_C1_T"
+      ],
+      "damp_factor": 2.0,
+      "decon_iter": 2,
+      "deskew": true,
+      "ds_dir_name": "DS",
+      "dsr_dir_name": "DSR_decon",
+      "dz_psf": 0.1,
+      "edge_erosion": 3,
+      "gpu_decon": true,
+      "hann_win_bounds": [
+        0.4,
+        1.0
+      ],
+      "input_axis_order": "yxz",
+      "interp_method": "linear",
+      "objective_scan": false,
+      "otf_cum_thresh": 0.9,
+      "output_axis_order": "yxz",
+      "psf_path": "<TMP>/psf.tif",
+      "psf_stamp": "20-1700000000",
+      "reverse": true,
+      "rl_method": "omw",
+      "rotate": true,
+      "run_decon": true,
+      "save_mip": true,
+      "sheet_angle_deg": 60.0,
+      "wiener_alpha": 0.2,
+      "xy_pixel_size": 0.136,
+      "z_stage_scan": false,
+      "z_step_um": 0.5,
+      "zarr_input": false
+    }
+  }
+}
