@@ -34,8 +34,14 @@ def _reference_extract_average_psf(data, points, radius_z, radius_xy, normalize=
         z_min, z_max = z - radius_z, z + radius_z + 1
         y_min, y_max = y - radius_xy, y + radius_xy + 1
         x_min, x_max = x - radius_xy, x + radius_xy + 1
-        if (z_min < 0 or z_max > shape[0] or y_min < 0 or y_max > shape[1]
-                or x_min < 0 or x_max > shape[2]):
+        if (
+            z_min < 0
+            or z_max > shape[0]
+            or y_min < 0
+            or y_max > shape[1]
+            or x_min < 0
+            or x_max > shape[2]
+        ):
             continue
         crop = data[z_min:z_max, y_min:y_max, x_min:x_max]
 
@@ -50,7 +56,9 @@ def _reference_extract_average_psf(data, points, radius_z, radius_xy, normalize=
         weight = 0.0
         for _ in range(10):
             window_mask = (
-                (z_grid - z0) ** 2 / 5**2 + (y_grid - y0) ** 2 / 5**2 + (x_grid - x0) ** 2 / 5**2
+                (z_grid - z0) ** 2 / 5**2
+                + (y_grid - y0) ** 2 / 5**2
+                + (x_grid - x0) ** 2 / 5**2
             ) <= 1
             windowed = crop_sub * window_mask
             weight = windowed.sum()
@@ -77,7 +85,9 @@ def _reference_extract_average_psf(data, points, radius_z, radius_xy, normalize=
             c_zy = (dz * dy * windowed_cov).sum() / weight_cov
             c_zx = (dz * dx * windowed_cov).sum() / weight_cov
             c_yx = (dy * dx * windowed_cov).sum() / weight_cov
-            cov_matrix = np.array([[c_zz, c_zy, c_zx], [c_zy, c_yy, c_yx], [c_zx, c_yx, c_xx]])
+            cov_matrix = np.array(
+                [[c_zz, c_zy, c_zx], [c_zy, c_yy, c_yx], [c_zx, c_yx, c_xx]]
+            )
         else:
             cov_matrix = np.eye(3)
 
@@ -88,8 +98,12 @@ def _reference_extract_average_psf(data, points, radius_z, radius_xy, normalize=
 
         dz, dy, dx = z_grid - z0, y_grid - y0, x_grid - x0
         mahal_sq = (
-            inv_cov[0, 0] * dz**2 + inv_cov[1, 1] * dy**2 + inv_cov[2, 2] * dx**2
-            + 2 * inv_cov[0, 1] * dz * dy + 2 * inv_cov[0, 2] * dz * dx + 2 * inv_cov[1, 2] * dy * dx
+            inv_cov[0, 0] * dz**2
+            + inv_cov[1, 1] * dy**2
+            + inv_cov[2, 2] * dx**2
+            + 2 * inv_cov[0, 1] * dz * dy
+            + 2 * inv_cov[0, 2] * dz * dx
+            + 2 * inv_cov[1, 2] * dy * dx
         )
         mahal = np.sqrt(np.clip(mahal_sq, 0, None))
         soft_mask = np.clip((5.0 - mahal) / 2.0, 0, 1)
@@ -135,11 +149,15 @@ def test_score_bead_crops_matches_reference_implementation(two_bead_volume):
     vol, points = two_bead_volume
     radius_z, radius_xy = 7, 7
 
-    reference = _reference_extract_average_psf(vol, points, radius_z, radius_xy, normalize=True)
+    reference = _reference_extract_average_psf(
+        vol, points, radius_z, radius_xy, normalize=True
+    )
 
     scores = score_bead_crops(vol, points, radius_z, radius_xy, normalize=True)
     assert len(scores) == 2
-    assert all(s["accepted"] for s in scores)  # score_bead_crops defaults to accepted=True
+    assert all(
+        s["accepted"] for s in scores
+    )  # score_bead_crops defaults to accepted=True
 
     new_avg = robust_average([s["final_crop"] for s in scores], combine="mean")
     assert np.allclose(reference, new_avg, atol=1e-10)
@@ -154,17 +172,20 @@ def test_quality_gates_reject_overlapping_and_low_snr_beads():
     vol = 5.0 + rng.normal(0, 0.5, size=shape)
     vol = np.clip(vol, 0, None)
 
-    _add_gaussian(vol, (25, 10, 10), 500, 2.0)   # clean, isolated, bright
-    _add_gaussian(vol, (25, 10, 40), 0.5, 2.0)   # far too dim (low SNR)
-    _add_gaussian(vol, (25, 30, 10), 500, 2.0)   # overlapping pair --
-    _add_gaussian(vol, (25, 30, 16), 500, 2.0)   # -- 6px apart, radius_xy=8
+    _add_gaussian(vol, (25, 10, 10), 500, 2.0)  # clean, isolated, bright
+    _add_gaussian(vol, (25, 10, 40), 0.5, 2.0)  # far too dim (low SNR)
+    _add_gaussian(vol, (25, 30, 10), 500, 2.0)  # overlapping pair --
+    _add_gaussian(vol, (25, 30, 16), 500, 2.0)  # -- 6px apart, radius_xy=8
 
-    points = np.array([
-        [25, 10, 10],
-        [25, 10, 40],
-        [25, 30, 10],
-        [25, 30, 16],
-    ], dtype=float)
+    points = np.array(
+        [
+            [25, 10, 10],
+            [25, 10, 40],
+            [25, 30, 10],
+            [25, 30, 16],
+        ],
+        dtype=float,
+    )
 
     radius_z = radius_xy = 8
     scores = score_bead_crops(vol, points, radius_z, radius_xy, normalize=True)
@@ -178,12 +199,16 @@ def test_quality_gates_reject_overlapping_and_low_snr_beads():
 def test_mirror_symmetry_score_distinguishes_symmetric_from_asymmetric():
     y, x = np.mgrid[0:21, 0:21]
     symmetric_slice = np.exp(-((y - 10) ** 2 + (x - 10) ** 2) / (2 * 3.0**2))
-    symmetric_crop = np.stack([symmetric_slice * 0.2, symmetric_slice, symmetric_slice * 0.3])
+    symmetric_crop = np.stack(
+        [symmetric_slice * 0.2, symmetric_slice, symmetric_slice * 0.3]
+    )
     assert _mirror_symmetry_score(symmetric_crop) > 0.99
 
     asymmetric_slice = np.full((21, 21), 0.01)
     asymmetric_slice[:10, :10] = 10.0  # bright in one quadrant only
-    asymmetric_crop = np.stack([asymmetric_slice * 0.2, asymmetric_slice, asymmetric_slice * 0.3])
+    asymmetric_crop = np.stack(
+        [asymmetric_slice * 0.2, asymmetric_slice, asymmetric_slice * 0.3]
+    )
     assert _mirror_symmetry_score(asymmetric_crop) < 0.5
 
 
@@ -201,11 +226,36 @@ def test_apply_quality_gates_thresholds_each_metric_independently():
     """Directly exercise the gate logic with hand-built scores, independent
     of any particular synthetic-volume fixture."""
     scores = [
-        {"isolation": 3.0, "snr": 50.0, "mirror_symmetry": 0.9, "meanshift_residual_px": 0.01},  # good
-        {"isolation": 0.5, "snr": 50.0, "mirror_symmetry": 0.9, "meanshift_residual_px": 0.01},  # too close
-        {"isolation": 3.0, "snr": 2.0, "mirror_symmetry": 0.9, "meanshift_residual_px": 0.01},   # too dim
-        {"isolation": 3.0, "snr": 50.0, "mirror_symmetry": 0.1, "meanshift_residual_px": 0.01},  # asymmetric
-        {"isolation": 3.0, "snr": 50.0, "mirror_symmetry": 0.9, "meanshift_residual_px": 5.0},   # didn't converge
+        {
+            "isolation": 3.0,
+            "snr": 50.0,
+            "mirror_symmetry": 0.9,
+            "meanshift_residual_px": 0.01,
+        },  # good
+        {
+            "isolation": 0.5,
+            "snr": 50.0,
+            "mirror_symmetry": 0.9,
+            "meanshift_residual_px": 0.01,
+        },  # too close
+        {
+            "isolation": 3.0,
+            "snr": 2.0,
+            "mirror_symmetry": 0.9,
+            "meanshift_residual_px": 0.01,
+        },  # too dim
+        {
+            "isolation": 3.0,
+            "snr": 50.0,
+            "mirror_symmetry": 0.1,
+            "meanshift_residual_px": 0.01,
+        },  # asymmetric
+        {
+            "isolation": 3.0,
+            "snr": 50.0,
+            "mirror_symmetry": 0.9,
+            "meanshift_residual_px": 5.0,
+        },  # didn't converge
     ]
     apply_quality_gates(scores)
     assert [s["accepted"] for s in scores] == [True, False, False, False, False]

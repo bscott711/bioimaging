@@ -76,7 +76,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-DEFAULT_LEDGER = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill/once_roll/ledger.sqlite3")
+DEFAULT_LEDGER = Path(
+    "/mmfs2/scratch/SDSMT.LOCAL/bscott/opym_backfill/once_roll/ledger.sqlite3"
+)
 LOCK_NAME = ".once-roll.lock"
 STATUS_NAME = "status.json"
 # bioimaging's .venv-once records the omw_torch commit it installed here
@@ -133,10 +135,14 @@ STATES = (
 )
 TERMINAL = ("done", "hold_old", "held", "skipped", "failed")
 LANE_SKIP = "lane: "  # a skip the lane found (scans do not clear it)
-COVER_SKIP = "coverage: "  # the product does not cover the old one (scans do not clear it)
+COVER_SKIP = (
+    "coverage: "  # the product does not cover the old one (scans do not clear it)
+)
 STICKY_SKIPS = (LANE_SKIP, COVER_SKIP)  # `retry` re-queues these
 HELD_DELETE = "label changed to delete"  # state `held`: nothing touched after this
-CONFIG_ERROR = 2  # exit status the unit does not restart on (RestartPreventExitStatus=2)
+CONFIG_ERROR = (
+    2  # exit status the unit does not restart on (RestartPreventExitStatus=2)
+)
 _DATE = re.compile(r"/(\d{8})[-_]")
 
 # FU12 asked the status to list the datasets processed deskew-only 2026-09-24..28 in the
@@ -181,7 +187,9 @@ class Config:
     hold: set[str] = field(default_factory=set)
     only: set[str] | None = None
     swap: bool = True
-    tiff_keys: set[str] = field(default_factory=set)  # TIFF_ALL: every keep/interrogate one
+    tiff_keys: set[str] = field(
+        default_factory=set
+    )  # TIFF_ALL: every keep/interrogate one
     tiff_hold: bool = True
     settle_s: float = SETTLE_S
     scan_every_s: float = 600.0
@@ -203,7 +211,9 @@ class Config:
             ledger=Path(env.get("OPYM_ONCE_LEDGER") or DEFAULT_LEDGER),
             registry=reg,
             # the dashboard's own rule (opym-dashboard app/triage_store.py db_path)
-            triage=Path(env.get("OPYM_TRIAGE_DB_PATH") or reg.parent / "triage.sqlite3"),
+            triage=Path(
+                env.get("OPYM_TRIAGE_DB_PATH") or reg.parent / "triage.sqlite3"
+            ),
             psf=Path(env["OPYM_DECON_PSF"]) if env.get("OPYM_DECON_PSF") else None,
             gpus=_csv(env.get("OPYM_ONCE_GPUS", "0,1")),
             min_free_vram_gb=float(env.get("OPYM_ONCE_MIN_FREE_GB", 40)),
@@ -314,7 +324,9 @@ class Ledger:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self.conn = sqlite3.connect(str(self.path), timeout=60.0, isolation_level=None, check_same_thread=False)
+        self.conn = sqlite3.connect(
+            str(self.path), timeout=60.0, isolation_level=None, check_same_thread=False
+        )
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=FULL")
@@ -358,7 +370,10 @@ class Ledger:
 
     def rows(self, *states: str) -> list[dict]:
         if states:
-            return self.query(f"SELECT * FROM datasets WHERE state IN ({','.join('?' * len(states))})", states)
+            return self.query(
+                f"SELECT * FROM datasets WHERE state IN ({','.join('?' * len(states))})",
+                states,
+            )
         return self.query("SELECT * FROM datasets")
 
     def events(self, key: str | None = None) -> list[dict]:
@@ -369,13 +384,23 @@ class Ledger:
     def _set(self, conn, key: str, fields: dict) -> None:
         fields = dict(fields, updated_at=_now_iso())
         cols = ", ".join(f"{k} = ?" for k in fields)
-        conn.execute(f"UPDATE datasets SET {cols} WHERE key = ?", (*fields.values(), key))
+        conn.execute(
+            f"UPDATE datasets SET {cols} WHERE key = ?", (*fields.values(), key)
+        )
 
     @staticmethod
     def _event(conn, key, kind, src=None, dst=None, nbytes=None, note=None) -> None:
         conn.execute(
             "INSERT INTO events (key, at, kind, src, dst, bytes, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (key, _now_iso(), kind, None if src is None else str(src), None if dst is None else str(dst), nbytes, note),
+            (
+                key,
+                _now_iso(),
+                kind,
+                None if src is None else str(src),
+                None if dst is None else str(dst),
+                nbytes,
+                note,
+            ),
         )
 
     def update(self, key: str, *, event: tuple | None = None, **fields) -> None:
@@ -386,7 +411,9 @@ class Ledger:
             if event:
                 self._event(c, key, *event)
 
-    def event(self, key: str, kind: str, src=None, dst=None, nbytes=None, note=None) -> None:
+    def event(
+        self, key: str, kind: str, src=None, dst=None, nbytes=None, note=None
+    ) -> None:
         with self.txn() as c:
             self._event(c, key, kind, src, dst, nbytes, note)
 
@@ -396,17 +423,32 @@ class Ledger:
                 "INSERT OR REPLACE INTO timepoints (key, t, n_c, gpu, at) VALUES (?, ?, ?, ?, ?)",
                 (key, int(t), int(n_c), gpu, time.time()),
             )
-            n = c.execute("SELECT COUNT(*) FROM timepoints WHERE key = ?", (key,)).fetchone()[0]
+            n = c.execute(
+                "SELECT COUNT(*) FROM timepoints WHERE key = ?", (key,)
+            ).fetchone()[0]
             self._set(c, key, {"progress_t": n, "last_t": int(t)})
 
-    def heartbeat(self, worker: str, gpu: str | None, state: str, key=None, t=None) -> None:
+    def heartbeat(
+        self, worker: str, gpu: str | None, state: str, key=None, t=None
+    ) -> None:
         with self.txn() as c:
-            old = c.execute("SELECT state, key, since FROM workers WHERE worker = ?", (worker,)).fetchone()
+            old = c.execute(
+                "SELECT state, key, since FROM workers WHERE worker = ?", (worker,)
+            ).fetchone()
             same = old is not None and old["state"] == state and old["key"] == key
             c.execute(
                 "INSERT OR REPLACE INTO workers (worker, gpu, pid, state, key, t, since, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (worker, gpu, os.getpid(), state, key, t, old["since"] if same else _now_iso(), time.time()),
+                (
+                    worker,
+                    gpu,
+                    os.getpid(),
+                    state,
+                    key,
+                    t,
+                    old["since"] if same else _now_iso(),
+                    time.time(),
+                ),
             )
 
 
@@ -423,7 +465,10 @@ def read_labels(triage: Path | None) -> dict[str, str]:
         with connect_ro(triage) as conn:
             if conn is None:
                 return {}
-            return {r["dataset_key"]: r["label"] for r in conn.execute("SELECT dataset_key, label FROM triage")}
+            return {
+                r["dataset_key"]: r["label"]
+                for r in conn.execute("SELECT dataset_key, label FROM triage")
+            }
     except sqlite3.Error as e:
         log(f"triage labels unreadable ({e}); treating every dataset as unlabelled")
         return {}
@@ -439,7 +484,9 @@ def read_label(triage: Path | None, key: str) -> str | None:
     with connect_ro(triage) as conn:
         if conn is None:
             return None
-        r = conn.execute("SELECT label FROM triage WHERE dataset_key = ?", (key,)).fetchone()
+        r = conn.execute(
+            "SELECT label FROM triage WHERE dataset_key = ?", (key,)
+        ).fetchone()
     return r["label"] if r else None
 
 
@@ -450,9 +497,17 @@ def _registry_rows(registry: Path | None) -> tuple[list[dict], set[str]]:
     with connect_ro(registry) as conn:
         if conn is None:
             return [], set()
-        rows = [dict(r) for r in conn.execute("SELECT dataset_key, leaf_dir, master_file, discovered_at FROM datasets")]
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT dataset_key, leaf_dir, master_file, discovered_at FROM datasets"
+            )
+        ]
         busy = {
-            r[0] for r in conn.execute("SELECT dataset_key FROM stage_status WHERE status IN ('running', 'pending')")
+            r[0]
+            for r in conn.execute(
+                "SELECT dataset_key FROM stage_status WHERE status IN ('running', 'pending')"
+            )
         }
     return rows, busy
 
@@ -494,19 +549,35 @@ def read_activity(registry: Path | None = None, *, tickets: bool = True) -> Acti
     from opym import lanes
     from opym.store import leaf_for_store
     from opym.stream import outcome
-    from opym.stream.live_status import live_status_is_fresh, read_live_latest, read_live_status
+    from opym.stream.live_status import (
+        live_status_is_fresh,
+        read_live_latest,
+        read_live_status,
+    )
 
     jobs = lanes.jobs_dir()
-    a = Activity(live_lease=lanes.live_lease_active(jobs), warm_lease=lanes.warm_lease_active(jobs))
+    a = Activity(
+        live_lease=lanes.live_lease_active(jobs),
+        warm_lease=lanes.warm_lease_active(jobs),
+    )
     health = outcome.read_health(outcome.health_path(jobs))
-    if health and time.time() - float(health.get("updated_at") or 0) <= outcome.HEALTH_STALE_S:
+    if (
+        health
+        and time.time() - float(health.get("updated_at") or 0) <= outcome.HEALTH_STALE_S
+    ):
         a.sessions = [s for s in health.get("sessions") or [] if isinstance(s, dict)]
     live_q = lanes.live_queue_dir(jobs)
     a.live_queued = sum(1 for _ in live_q.glob("*.json")) if live_q.is_dir() else 0
     latest = read_live_latest(jobs)
     if latest:
-        status = read_live_status(latest.get("dsr_dir") or "") if latest.get("dsr_dir") else None
-        a.live_running = bool(status and status.get("state") == "running" and live_status_is_fresh(status))
+        status = (
+            read_live_status(latest.get("dsr_dir") or "")
+            if latest.get("dsr_dir")
+            else None
+        )
+        a.live_running = bool(
+            status and status.get("state") == "running" and live_status_is_fresh(status)
+        )
         store = latest.get("store")
         a.live_latest = dict(latest, leaf=leaf_for_store(store) if store else None)
     if tickets:
@@ -516,8 +587,17 @@ def read_activity(registry: Path | None = None, *, tickets: bool = True) -> Acti
             for p in q.glob("*.json"):  # includes .active_* claims
                 rec = _read_json(p)
                 if isinstance(rec, dict):
-                    params = rec.get("parameters") if isinstance(rec.get("parameters"), dict) else {}
-                    a.tickets.append({"dataDir": rec.get("dataDir"), "raw_store": params.get("raw_store")})
+                    params = (
+                        rec.get("parameters")
+                        if isinstance(rec.get("parameters"), dict)
+                        else {}
+                    )
+                    a.tickets.append(
+                        {
+                            "dataDir": rec.get("dataDir"),
+                            "raw_store": params.get("raw_store"),
+                        }
+                    )
         if registry is not None:
             a.registry_busy = _registry_rows(registry)[1]
     return a
@@ -530,7 +610,9 @@ def _within(p: str | Path | None, root: Path) -> bool:
     return p == root or root in p.parents
 
 
-def raw_activity(stores: list[Path], settle_s: float, now: float | None = None) -> str | None:
+def raw_activity(
+    stores: list[Path], settle_s: float, now: float | None = None
+) -> str | None:
     """Raw data still arriving: a fresh SSH-backfill lock or a write in the last `settle_s`."""
     from opym.stream.bfill import LOCK_NAME as BF_LOCK
 
@@ -548,10 +630,16 @@ def raw_activity(stores: list[Path], settle_s: float, now: float | None = None) 
 
 
 def _newest_write(store: Path) -> float | None:
-    if store.name.lower().endswith(TIFF_SUFFIXES):  # an OME-TIFF master: its series' files beside it
+    if store.name.lower().endswith(
+        TIFF_SUFFIXES
+    ):  # an OME-TIFF master: its series' files beside it
         try:
             with os.scandir(store.parent) as it:
-                times = [e.stat().st_mtime for e in it if e.name.lower().endswith((".tif", ".tiff"))]
+                times = [
+                    e.stat().st_mtime
+                    for e in it
+                    if e.name.lower().endswith((".tif", ".tiff"))
+                ]
         except OSError:
             return None
         return max(times, default=None)
@@ -567,14 +655,24 @@ def _newest_write(store: Path) -> float | None:
     return newest
 
 
-def dataset_busy(key: str, leaf: Path, stores: list[Path], act: Activity, settle_s: float) -> str | None:
+def dataset_busy(
+    key: str, leaf: Path, stores: list[Path], act: Activity, settle_s: float
+) -> str | None:
     """Why `key` is being acquired or worked on now (T43 sec. 3), or None."""
     from opym.utils import resolve_output_base
 
     for s in act.sessions:
-        if s.get("raw_root") and s.get("base_name") and Path(s["raw_root"]) / s["base_name"] == leaf:
+        if (
+            s.get("raw_root")
+            and s.get("base_name")
+            and Path(s["raw_root"]) / s["base_name"] == leaf
+        ):
             return "stream session open"
-    if act.live_running and act.live_latest and act.live_latest.get("leaf") == leaf.name:
+    if (
+        act.live_running
+        and act.live_latest
+        and act.live_latest.get("leaf") == leaf.name
+    ):
         store = act.live_latest.get("store")
         if store and Path(store).parent.parent == resolve_output_base(leaf):
             return "live lane running on it"
@@ -583,7 +681,9 @@ def dataset_busy(key: str, leaf: Path, stores: list[Path], act: Activity, settle
     base = resolve_output_base(leaf)
     raw = {str(s) for s in stores}
     for t in act.tickets:
-        if _within(t.get("dataDir"), base) or (t.get("raw_store") and str(t["raw_store"]) in raw):
+        if _within(t.get("dataDir"), base) or (
+            t.get("raw_store") and str(t["raw_store"]) in raw
+        ):
             return "MATLAB ticket queued or claimed"
     return raw_activity(stores, settle_s)
 
@@ -614,7 +714,9 @@ class Candidate:
     old_is_once: bool = False
     left: list[str] = field(default_factory=list)
     raw_kind: str = RAW_ZARR
-    crop_source: str | None = None  # OME-TIFF: the crop PetaKit read (pipeline or hand crop)
+    crop_source: str | None = (
+        None  # OME-TIFF: the crop PetaKit read (pipeline or hand crop)
+    )
 
     @property
     def rank(self) -> int:
@@ -634,7 +736,11 @@ def product_paths(leaf: Path) -> tuple[Path, Path, Path]:
     from opym.utils import resolve_output_base
 
     std = viewer_store_path(resolve_output_base(leaf), leaf.name)
-    return std, std.parent / ".once" / std.name, std.parent / f"{leaf.name}_dsr_prod.ome.zarr"
+    return (
+        std,
+        std.parent / ".once" / std.name,
+        std.parent / f"{leaf.name}_dsr_prod.ome.zarr",
+    )
 
 
 def store_t(store: Path) -> int | None:
@@ -767,7 +873,9 @@ def is_tiff_stores(stores) -> bool:
     return len(stores) == 1 and str(stores[0]).lower().endswith(TIFF_SUFFIXES)
 
 
-_TIFF_SOURCES: dict[str, tuple[tuple, object, str | None]] = {}  # master -> (stat, source, refusal)
+_TIFF_SOURCES: dict[
+    str, tuple[tuple, object, str | None]
+] = {}  # master -> (stat, source, refusal)
 
 
 def open_tiff_source(master: Path, *, cached: bool = True):
@@ -803,9 +911,15 @@ def product_grid(store: Path) -> tuple[tuple[int, ...], tuple[float, ...]] | Non
     base = store / "0" if is_processed_store(store) else store
     try:
         ds = read_attrs(base)["multiscales"][0]["datasets"][0]
-        scale = next(tr["scale"] for tr in ds["coordinateTransformations"] if tr.get("type") == "scale")
+        scale = next(
+            tr["scale"]
+            for tr in ds["coordinateTransformations"]
+            if tr.get("type") == "scale"
+        )
         meta = _read_json(base / ds["path"] / ".zarray")
-        return tuple(int(s) for s in meta["shape"][-3:]), tuple(float(s) for s in scale[-3:])
+        return tuple(int(s) for s in meta["shape"][-3:]), tuple(
+            float(s) for s in scale[-3:]
+        )
     except (KeyError, IndexError, TypeError, ValueError, StopIteration):
         return None
 
@@ -828,7 +942,9 @@ def _tiff_dry_run(c: Candidate) -> None:
         c.est_bytes = int(math.prod(int(s) for s in shape) * ONCE_BYTES_PER_L0_VOXEL)
 
 
-def _evaluate_tiff(c: Candidate, master: Path, tiff_keys: set[str], act: Activity, settle_s: float) -> Candidate:
+def _evaluate_tiff(
+    c: Candidate, master: Path, tiff_keys: set[str], act: Activity, settle_s: float
+) -> Candidate:
     """An OME-TIFF dataset against the scope: keep or interrogate, its key in
     `OPYM_ONCE_TIFF_KEYS` (or `*`), then the zarr rules (step, F1 prefix, busy), an
     old product to check against, and the once grid equal to the old product's."""
@@ -866,14 +982,22 @@ def _evaluate_tiff(c: Candidate, master: Path, tiff_keys: set[str], act: Activit
     c.n_c, c.n_t_declared = src.n_c, n_t
     zyx = tuple(int(s) for s in dsr_shape_zyx(tuple(src.shape_tzyx[1:]), src.dz_um))
     old = product_grid(c.std)
-    if old is None or old[0] != zyx or not all(math.isclose(v, DSR_VOXEL_UM, rel_tol=1e-6) for v in old[1]):
+    if (
+        old is None
+        or old[0] != zyx
+        or not all(math.isclose(v, DSR_VOXEL_UM, rel_tol=1e-6) for v in old[1])
+    ):
         was = f"{old[0]} at {old[1]} um" if old else "unreadable"
-        c.reason = f"{GRID_SKIP} (once {zyx} at {DSR_VOXEL_UM} um, old {was}; {c.crop_source})"
+        c.reason = (
+            f"{GRID_SKIP} (once {zyx} at {DSR_VOXEL_UM} um, old {was}; {c.crop_source})"
+        )
         return c
     n = next((t for t in range(n_t) if not src.present(t)), n_t)
     later = [t for t in range(n + 1, n_t) if src.present(t)]
     if later:
-        c.reason = f"gap inside the prefix ({master.name}: t={n} missing, later ones present)"
+        c.reason = (
+            f"gap inside the prefix ({master.name}: t={n} missing, later ones present)"
+        )
         return c
     if n == 0:
         c.reason = "no complete timepoint"
@@ -903,7 +1027,12 @@ def evaluate(
 
     key = row["dataset_key"]
     leaf, master = Path(row["leaf_dir"]), Path(row["master_file"])
-    c = Candidate(key=key, leaf=leaf, label=label, acq_date=_acq_date(key, row.get("discovered_at")))
+    c = Candidate(
+        key=key,
+        leaf=leaf,
+        label=label,
+        acq_date=_acq_date(key, row.get("discovered_at")),
+    )
     if master.name.lower().endswith(TIFF_SUFFIXES):
         c.raw_kind = RAW_TIFF
     if label == "delete":
@@ -916,7 +1045,9 @@ def evaluate(
         return c
     raw_dir = master.parent
     if raw_dir not in store_groups:
-        store_groups[raw_dir] = group_channel_zarr_stores(raw_dir) if raw_dir.is_dir() else {}
+        store_groups[raw_dir] = (
+            group_channel_zarr_stores(raw_dir) if raw_dir.is_dir() else {}
+        )
     c.stores = sorted(store_groups[raw_dir].get(leaf.name, []))
     c.n_c = len(c.stores)
     if not c.stores:
@@ -930,7 +1061,9 @@ def evaluate(
     if len(shapes) != 1:
         c.reason = f"channel stores differ in shape {sorted(shapes)}"
         return c
-    step, _src = resolve_zarr_z_step(c.stores, raw_dir / "MDA_settings.yaml", default_z_step=None)
+    step, _src = resolve_zarr_z_step(
+        c.stores, raw_dir / "MDA_settings.yaml", default_z_step=None
+    )
     if step is None:
         c.reason = "unknown step (no z array)"
         return c
@@ -943,12 +1076,17 @@ def evaluate(
     for (n_t, done, _meta), s in zip(tps, c.stores, strict=True):
         k = next((t for t in range(n_t) if t not in done), n_t)
         if any(t >= k for t in done):
-            c.reason = f"gap inside the prefix ({s.name}: t={k} missing, later ones present)"
+            c.reason = (
+                f"gap inside the prefix ({s.name}: t={k} missing, later ones present)"
+            )
             return c
         prefix.append(k)
     n = min(prefix)
     # the last timepoint of the prefix, chunk by chunk (a z-dir can exist before its chunk)
-    while n > 0 and not all(raw_timepoint_present(s, n - 1, tp[2]) for s, tp in zip(c.stores, tps, strict=True)):
+    while n > 0 and not all(
+        raw_timepoint_present(s, n - 1, tp[2])
+        for s, tp in zip(c.stores, tps, strict=True)
+    ):
         n -= 1
     if n == 0:
         c.reason = "no complete timepoint"
@@ -967,7 +1105,9 @@ def evaluate(
     return c
 
 
-def scan(cfg: Config, labels: dict | None = None, act: Activity | None = None) -> list[Candidate]:
+def scan(
+    cfg: Config, labels: dict | None = None, act: Activity | None = None
+) -> list[Candidate]:
     """Every registry dataset, evaluated; ready ones in queue order first. Read only."""
     rows, busy = _registry_rows(cfg.registry)
     labels = read_labels(cfg.triage) if labels is None else labels
@@ -978,21 +1118,36 @@ def scan(cfg: Config, labels: dict | None = None, act: Activity | None = None) -
     out = []
     for r in rows:
         try:
-            out.append(evaluate(r, labels.get(r["dataset_key"]), act, cfg.settle_s, groups, cfg.tiff_keys))
+            out.append(
+                evaluate(
+                    r,
+                    labels.get(r["dataset_key"]),
+                    act,
+                    cfg.settle_s,
+                    groups,
+                    cfg.tiff_keys,
+                )
+            )
         except Exception as e:  # noqa: BLE001 - one unreadable dataset must not stop the scan
-            c = Candidate(r["dataset_key"], Path(r["leaf_dir"]), labels.get(r["dataset_key"]), "")
+            c = Candidate(
+                r["dataset_key"], Path(r["leaf_dir"]), labels.get(r["dataset_key"]), ""
+            )
             c.reason = f"scan error: {type(e).__name__}: {e}"
             out.append(c)
     # one raw store set, one dataset (T44: two registry rows can claim the same stores)
     seen: dict[tuple, str] = {}
-    for c in sorted(out, key=lambda c: (c.reason is not None, c.rank, -int(c.acq_date or 0), c.key)):
+    for c in sorted(
+        out, key=lambda c: (c.reason is not None, c.rank, -int(c.acq_date or 0), c.key)
+    ):
         if c.stores and c.reason is None:
             sig = tuple(str(s) for s in c.stores)
             if sig in seen:
                 c.reason = f"duplicate of {seen[sig]}"
             else:
                 seen[sig] = c.key
-    return sorted(out, key=lambda c: (c.reason is not None, c.rank, -int(c.acq_date or 0), c.key))
+    return sorted(
+        out, key=lambda c: (c.reason is not None, c.rank, -int(c.acq_date or 0), c.key)
+    )
 
 
 # --- the lane --------------------------------------------------------------------------
@@ -1006,7 +1161,13 @@ class LaneOutcome:
 
 def _git(path: Path, *args: str) -> str | None:
     try:
-        r = subprocess.run(["git", "-C", str(path), *args], check=False, capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["git", "-C", str(path), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -1068,7 +1229,9 @@ class ProdLane:
             "psf_path": str(self.psf_path),
             "psf_sha1": _sha1_file(self.psf_path),
             "opym_commit": _git(opym_dir, "rev-parse", "HEAD"),
-            "opym_dirty": bool(_git(opym_dir, "status", "--porcelain", "--untracked-files=no")),
+            "opym_dirty": bool(
+                _git(opym_dir, "status", "--porcelain", "--untracked-files=no")
+            ),
             "bioimaging_commit": _git(here, "rev-parse", "HEAD"),
             "omw_torch_commit": record.get("omw_torch_commit"),
             "venv": sys.prefix,
@@ -1080,16 +1243,32 @@ class ProdLane:
 
             got = load_decon(self.psf_path, preset=self.preset)
             # (psf, decon) as the CLI builds them
-            self._loaded = tuple(got) if isinstance(got, tuple | list) else (got.psf, got.decon)
+            self._loaded = (
+                tuple(got) if isinstance(got, tuple | list) else (got.psf, got.decon)
+            )
         return self._loaded
 
-    def run(self, raw_stores, out_store, *, out_root, n_timepoints, gate, on_progress, provenance) -> LaneOutcome:
+    def run(
+        self,
+        raw_stores,
+        out_store,
+        *,
+        out_root,
+        n_timepoints,
+        gate,
+        on_progress,
+        provenance,
+    ) -> LaneOutcome:
         """`raw_stores`: the channel stores, or one OME-TIFF master (`is_tiff_stores`),
         opened here (`open_tiff_source`, not cached) and passed as the lane's source."""
         from opym.dealias_lane import run_once_prod
 
         psf, decon = self._load()
-        src = open_tiff_source(Path(raw_stores[0]), cached=False) if is_tiff_stores(raw_stores) else None
+        src = (
+            open_tiff_source(Path(raw_stores[0]), cached=False)
+            if is_tiff_stores(raw_stores)
+            else None
+        )
         try:
             res = run_once_prod(
                 raw_stores if src is None else src,
@@ -1120,12 +1299,20 @@ class ProdLane:
             self._loaded = None
             gc.collect()
         torch = sys.modules.get("torch")
-        if torch is not None and torch.cuda.is_available() and torch.cuda.is_initialized():
+        if (
+            torch is not None
+            and torch.cuda.is_available()
+            and torch.cuda.is_initialized()
+        ):
             torch.cuda.empty_cache()
 
     def own_vram_gb(self) -> float:
         torch = sys.modules.get("torch")
-        if torch is not None and torch.cuda.is_available() and torch.cuda.is_initialized():
+        if (
+            torch is not None
+            and torch.cuda.is_available()
+            and torch.cuda.is_initialized()
+        ):
             return torch.cuda.memory_reserved() / 1e9
         return 0.0
 
@@ -1135,13 +1322,23 @@ def nvidia_free_gb(gpu: str) -> float | None:
     CUDA_DEVICE_ORDER=PCI_BUS_ID so CUDA agrees), or None if it cannot be read."""
     try:
         r = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits", "-i", str(gpu)],
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.free",
+                "--format=csv,noheader,nounits",
+                "-i",
+                str(gpu),
+            ],
             check=False,
             capture_output=True,
             text=True,
             timeout=30,
         )
-        return float(r.stdout.strip().splitlines()[0]) / 1024.0 if r.returncode == 0 else None
+        return (
+            float(r.stdout.strip().splitlines()[0]) / 1024.0
+            if r.returncode == 0
+            else None
+        )
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
 
@@ -1149,7 +1346,17 @@ def nvidia_free_gb(gpu: str) -> float | None:
 def systemctl_show(unit: str = BACKFILL_UNIT) -> str:
     """`systemctl --user show <unit>`: ActiveState and ActiveEnterTimestamp (as `@<unix s>`),
     or "" when it cannot be asked."""
-    cmd = ["systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "ActiveEnterTimestamp", "--timestamp=unix"]
+    cmd = [
+        "systemctl",
+        "--user",
+        "show",
+        unit,
+        "-p",
+        "ActiveState",
+        "-p",
+        "ActiveEnterTimestamp",
+        "--timestamp=unix",
+    ]
     try:
         r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -1181,7 +1388,9 @@ def swap_gate(show: Callable[[], str] = systemctl_show) -> str | None:
     pfile = Path(pipeline.__file__).resolve()
     if pfile.parent != here:
         return f"backfill.pipeline is imported from {pfile}, not from this checkout ({here})"
-    if getattr(pipeline, "once_product", None) is not getattr(opym_store, "once_product", None):
+    if getattr(pipeline, "once_product", None) is not getattr(
+        opym_store, "once_product", None
+    ):
         return "backfill.pipeline uses its fallback once_product (opym without opym.store.once_product)"
     fields = dict(line.split("=", 1) for line in show().splitlines() if "=" in line)
     if fields.get("ActiveState") != "active":
@@ -1205,7 +1414,10 @@ def rebuild_mip_movies(leaf: Path, store: Path, fps: float = MIP_FPS) -> Path:
     from opym.store import mip_movies_dir
     from opym.utils import resolve_output_base
 
-    from backfill.mip_movie import build_mip_movies_from_stacks, build_poster_from_frames
+    from backfill.mip_movie import (
+        build_mip_movies_from_stacks,
+        build_poster_from_frames,
+    )
 
     movies_dir = mip_movies_dir(resolve_output_base(leaf))
     stacks = mip_stacks(store)
@@ -1265,20 +1477,33 @@ def verify_product(store: Path, *, route_version: str, n_t: int, n_c: int) -> st
 
     marker = once_product(store)
     if marker is None:
-        raise VerifyError(f"{store}: the marker does not read back through once_product")
+        raise VerifyError(
+            f"{store}: the marker does not read back through once_product"
+        )
     if marker.get("route_version") != route_version:
-        raise VerifyError(f"{store}: route_version {marker.get('route_version')!r}, expected {route_version!r}")
+        raise VerifyError(
+            f"{store}: route_version {marker.get('route_version')!r}, expected {route_version!r}"
+        )
     if marker.get("n_t_used") is not None and int(marker["n_t_used"]) != n_t:
-        raise VerifyError(f"{store}: marker n_t_used {marker['n_t_used']}, expected {n_t}")
+        raise VerifyError(
+            f"{store}: marker n_t_used {marker['n_t_used']}, expected {n_t}"
+        )
     prog = read_progress(store) or {}
     if (prog.get("n_t"), prog.get("n_c")) != (n_t, n_c):
-        raise VerifyError(f"{store}: progress grid {prog.get('n_t')}x{prog.get('n_c')}, expected {n_t}x{n_c}")
+        raise VerifyError(
+            f"{store}: progress grid {prog.get('n_t')}x{prog.get('n_c')}, expected {n_t}x{n_c}"
+        )
     done = {(int(t), int(c)) for t, c in prog.get("done", [])}
     missing = [(t, c) for t in range(n_t) for c in range(n_c) if (t, c) not in done]
     if missing:
         raise VerifyError(f"{store}: (t, c) not recorded: {missing[:5]}")
     level0 = store / DSR_SERIES / "0"
-    empty = [(t, c) for t in range(n_t) for c in range(n_c) if not _volume_has_chunks(level0, t, c)]
+    empty = [
+        (t, c)
+        for t in range(n_t)
+        for c in range(n_c)
+        if not _volume_has_chunks(level0, t, c)
+    ]
     if empty:
         raise VerifyError(f"{store}: level-0 volumes without chunks: {empty[:5]}")
     sha = marker_sha1(store)
@@ -1316,7 +1541,10 @@ def _pearson(a, b, da, db, box: int) -> float | None:
     import numpy as np
     from scipy.ndimage import uniform_filter
 
-    m = uniform_filter(((a > 0) & (b > 0)).astype(np.float32), box, mode="constant") > 0.999
+    m = (
+        uniform_filter(((a > 0) & (b > 0)).astype(np.float32), box, mode="constant")
+        > 0.999
+    )
     if int(m.sum()) < 64:
         return None
     x = da[m] - da[m].mean()
@@ -1333,10 +1561,19 @@ def _shift_zyx(a, b) -> list[int]:
     fb = np.fft.rfftn(b - b.mean())
     cc = np.fft.irfftn(fa * np.conj(fb), s=a.shape, axes=tuple(range(a.ndim)))
     peak = np.unravel_index(int(np.argmax(cc)), cc.shape)
-    return [int(p if p <= s // 2 else p - s) for p, s in zip(peak, cc.shape, strict=True)]
+    return [
+        int(p if p <= s // 2 else p - s) for p, s in zip(peak, cc.shape, strict=True)
+    ]
 
 
-def orientation_numbers(new: Path, old: Path, timepoints, *, level: int = ORIENT_LEVEL, box: int = ORIENT_BOX) -> dict:
+def orientation_numbers(
+    new: Path,
+    old: Path,
+    timepoints,
+    *,
+    level: int = ORIENT_LEVEL,
+    box: int = ORIENT_BOX,
+) -> dict:
     """The once product `new` against the old product `old` on the same grid, per
     (t, c) for `timepoints` and every channel, at pyramid `level` (each level a 2x
     mean of the one above, so a low-passed, downsampled view): Pearson r of the
@@ -1347,8 +1584,13 @@ def orientation_numbers(new: Path, old: Path, timepoints, *, level: int = ORIENT
     between the true r and a control's r on the same voxels."""
     g_new, lv_new = _pyramid(new)
     g_old, lv_old = _pyramid(old)
-    if level >= min(len(lv_new), len(lv_old)) or lv_new[level][1][2:] != lv_old[level][1][2:]:
-        return {"error": f"no pyramid level {level} of the same shape in both (new {lv_new}, old {lv_old})"}
+    if (
+        level >= min(len(lv_new), len(lv_old))
+        or lv_new[level][1][2:] != lv_old[level][1][2:]
+    ):
+        return {
+            "error": f"no pyramid level {level} of the same shape in both (new {lv_new}, old {lv_old})"
+        }
     a_new, a_old = g_new[lv_new[level][0]], g_old[lv_old[level][0]]
     n_c = min(int(a_new.shape[1]), int(a_old.shape[1]))
     rows = []
@@ -1367,7 +1609,13 @@ def orientation_numbers(new: Path, old: Path, timepoints, *, level: int = ORIENT
                 "r_true_square": _pearson(v[sq], o[sq], dv[sq], do[sq], box),
                 "r_ymirror": _pearson(v[ym], o, dv[ym], do, box),
                 "r_zmirror": _pearson(v[zm], o, dv[zm], do, box),
-                "r_transpose": _pearson(v[sq].transpose(0, 2, 1), o[sq], dv[sq].transpose(0, 2, 1), do[sq], box),
+                "r_transpose": _pearson(
+                    v[sq].transpose(0, 2, 1),
+                    o[sq],
+                    dv[sq].transpose(0, 2, 1),
+                    do[sq],
+                    box,
+                ),
                 "shift_zyx": _shift_zyx(dv, do),
             }
             gaps = [
@@ -1401,18 +1649,30 @@ def orientation_check(new: Path, old: Path, n_t: int) -> dict:
     ts = sorted({0, (n - 1) // 2, n - 1}) if n > 0 else []
     res = {"r_min": ORIENT_R_MIN, "margin_min": ORIENT_MARGIN}
     if not ts:
-        return dict(res, passed=False, summary=f"the old product has no timepoint ({old})")
-    res.update(orientation_numbers(new, old, ts[:ORIENT_TIMES], level=ORIENT_LEVEL, box=ORIENT_BOX))
+        return dict(
+            res, passed=False, summary=f"the old product has no timepoint ({old})"
+        )
+    res.update(
+        orientation_numbers(
+            new, old, ts[:ORIENT_TIMES], level=ORIENT_LEVEL, box=ORIENT_BOX
+        )
+    )
     if "error" in res:
         return dict(res, passed=False, summary=res["error"])
     vols = res["volumes"]
     r_true = [v["r_true"] for v in vols]
     margins = [v["margin"] for v in vols]
     if not vols or any(x is None for x in r_true + margins):
-        return dict(res, passed=False, summary="too few shared voxels to correlate in some volume")
+        return dict(
+            res,
+            passed=False,
+            summary="too few shared voxels to correlate in some volume",
+        )
     worst = min(vols, key=lambda v: v["margin"])
     negs = ", ".join(
-        f"{k[2:]} {worst[k]:.3f}" for k in ("r_ymirror", "r_zmirror", "r_transpose") if worst[k] is not None
+        f"{k[2:]} {worst[k]:.3f}"
+        for k in ("r_ymirror", "r_zmirror", "r_transpose")
+        if worst[k] is not None
     )
     res["r_true_worst"] = min(r_true)
     res["margin_worst"] = min(margins)
@@ -1439,16 +1699,23 @@ def release_refusals(row: dict, act: Activity, settle_s: float) -> list[str]:
         return ["no old-product path recorded in the ledger"]
     if prod.is_symlink():
         out.append(f"{prod} is a symlink")
-    if not prod.name.endswith("_dsr_prod.ome.zarr") or prod.name != f"{leaf.name}_dsr_prod.ome.zarr":
+    if (
+        not prod.name.endswith("_dsr_prod.ome.zarr")
+        or prod.name != f"{leaf.name}_dsr_prod.ome.zarr"
+    ):
         out.append(f"{prod.name} is not {leaf.name}_dsr_prod.ome.zarr")
-    if prod.parent != viewer or os.path.realpath(prod.parent) != os.path.realpath(viewer):
+    if prod.parent != viewer or os.path.realpath(prod.parent) != os.path.realpath(
+        viewer
+    ):
         out.append(f"{prod} is not directly inside the dataset's viewer/ ({viewer})")
     if std != viewer / f"{leaf.name}_dsr.ome.zarr":
         out.append(f"recorded standard path {std} is not the dataset's")
     if once_product(std) is None or marker_sha1(std) != row["marker_sha1"]:
         out.append(f"{std} is not the verified once product")
     if row["state"] not in ("swapped", "releasing", "hold_old") or not row["verified"]:
-        out.append(f"ledger state {row['state']} (verified={row['verified']}) is not swapped and verified")
+        out.append(
+            f"ledger state {row['state']} (verified={row['verified']}) is not swapped and verified"
+        )
     stores = [Path(s) for s in json.loads(row["raw_stores"] or "[]")]
     busy = dataset_busy(row["key"], leaf, stores, act, settle_s)
     if busy:
@@ -1504,18 +1771,24 @@ class Runner:
         self.ledger = ledger or Ledger(cfg.ledger)
         self.stop = threading.Event()
         self._rebuild = rebuild_mips or rebuild_mip_movies
-        self._free_vram = free_vram_gb or (lambda: nvidia_free_gb(gpu) if gpu is not None else None)
+        self._free_vram = free_vram_gb or (
+            lambda: nvidia_free_gb(gpu) if gpu is not None else None
+        )
         # cuda_probe(): {"name", "index"} of this process's CUDA device, or None when CUDA
         # is unusable (no dataset is started then). A lane without one (tests) is not probed.
         self._cuda_probe = cuda_probe or getattr(lane, "cuda_device", None)
         # activity(tickets): False reads only what the gate needs (leases, sessions, live queue)
         self._activity = activity or (
-            lambda tickets=True: read_activity(cfg.registry if tickets else None, tickets=tickets)
+            lambda tickets=True: read_activity(
+                cfg.registry if tickets else None, tickets=tickets
+            )
         )
         self._disk_free = disk_free_gb or _disk_free_gb
         self._rename = rename
         self._remove = remove or remove_tree
-        self._show = systemctl or systemctl_show  # opym-backfill's state, for `swap_gate`
+        self._show = (
+            systemctl or systemctl_show
+        )  # opym-backfill's state, for `swap_gate`
         self._prov: dict | None = None
         self._paused: tuple[int, str] | None = None  # set by the gate: (t, why)
         self._held_said: str | None = None
@@ -1535,7 +1808,10 @@ class Runner:
         cands = scan(self.cfg) if candidates is None else candidates
         now = _now_iso()
         with self.ledger.txn() as c:
-            known = {r["key"]: dict(r) for r in c.execute("SELECT key, state, reason FROM datasets")}
+            known = {
+                r["key"]: dict(r)
+                for r in c.execute("SELECT key, state, reason FROM datasets")
+            }
             for cand in cands:
                 fields = {
                     "leaf": str(cand.leaf),
@@ -1563,7 +1839,13 @@ class Runner:
                     state, reason, ev = (
                         "done",
                         None,
-                        ("adopted", cand.std, None, None, "standard path is a once product"),
+                        (
+                            "adopted",
+                            cand.std,
+                            None,
+                            None,
+                            "standard path is a once product",
+                        ),
                     )
                 elif cand.reason is None:
                     state, reason, ev = "queued", None, None
@@ -1575,14 +1857,24 @@ class Runner:
                         "INSERT INTO datasets (key, leaf, state, queued_at) VALUES (?, ?, ?, ?)",
                         (cand.key, str(cand.leaf), state, now),
                     )
-                    self.ledger._set(c, cand.key, dict(fields, state=state, reason=reason))
-                    self.ledger._event(c, cand.key, "scan", note=f"{state}{': ' + reason if reason else ''}")
+                    self.ledger._set(
+                        c, cand.key, dict(fields, state=state, reason=reason)
+                    )
+                    self.ledger._event(
+                        c,
+                        cand.key,
+                        "scan",
+                        note=f"{state}{': ' + reason if reason else ''}",
+                    )
                     if ev:
                         self.ledger._event(c, cand.key, *ev)
                 elif old["state"] == "queued" or (
-                    old["state"] == "skipped" and not (old["reason"] or "").startswith(STICKY_SKIPS)
+                    old["state"] == "skipped"
+                    and not (old["reason"] or "").startswith(STICKY_SKIPS)
                 ):
-                    self.ledger._set(c, cand.key, dict(fields, state=state, reason=reason))
+                    self.ledger._set(
+                        c, cand.key, dict(fields, state=state, reason=reason)
+                    )
                     if ev:
                         self.ledger._event(c, cand.key, *ev)
                 else:
@@ -1590,7 +1882,11 @@ class Runner:
             seen = {cand.key for cand in cands}
             for key, old in known.items():
                 if key not in seen and old["state"] == "queued":
-                    self.ledger._set(c, key, {"state": "skipped", "reason": "not in the registry any more"})
+                    self.ledger._set(
+                        c,
+                        key,
+                        {"state": "skipped", "reason": "not in the registry any more"},
+                    )
         return cands
 
     def reconcile(self) -> None:
@@ -1609,7 +1905,9 @@ class Runner:
                 self.ledger.update(key, owner=None)
             if state == "running":
                 self.ledger.update(
-                    key, state="queued", event=("reconcile", tmp, None, None, "running -> queued (resume)")
+                    key,
+                    state="queued",
+                    event=("reconcile", tmp, None, None, "running -> queued (resume)"),
                 )
             elif state == "written":
                 if not (tmp and marker_sha1(tmp) == sha and once_product(tmp)):
@@ -1617,12 +1915,23 @@ class Runner:
                         key,
                         state="queued",
                         verified=0,
-                        event=("reconcile", tmp, None, None, "written, but the temporary store does not verify"),
+                        event=(
+                            "reconcile",
+                            tmp,
+                            None,
+                            None,
+                            "written, but the temporary store does not verify",
+                        ),
                     )
             elif state == "swapping":
                 self._reconcile_swap(row, std, tmp, prod)
-            elif state in ("swapped", "releasing") and not (std and marker_sha1(std) == sha and once_product(std)):
-                self._fail(row, f"reconcile: {state}, but {std} is not the verified once product")
+            elif state in ("swapped", "releasing") and not (
+                std and marker_sha1(std) == sha and once_product(std)
+            ):
+                self._fail(
+                    row,
+                    f"reconcile: {state}, but {std} is not the verified once product",
+                )
             elif state == "done" and std is not None and once_product(std) is None:
                 self.ledger.update(
                     key,
@@ -1642,7 +1951,12 @@ class Runner:
         std_new = std.exists() and marker_sha1(std) == sha
         if std_new and not tmp.exists():
             note = "swap had finished"
-            self.ledger.update(key, state="swapped", swapped_at=_now_iso(), event=("reconcile", std, None, None, note))
+            self.ledger.update(
+                key,
+                state="swapped",
+                swapped_at=_now_iso(),
+                event=("reconcile", std, None, None, note),
+            )
             return
         if tmp.exists() and marker_sha1(tmp) == sha and not std.exists():
             if prod.exists() or not row["old_existed"]:
@@ -1651,15 +1965,33 @@ class Runner:
                     key,
                     state="swapped",
                     swapped_at=_now_iso(),
-                    event=("rename", tmp, std, row["new_bytes"], "reconcile: second rename completed"),
+                    event=(
+                        "rename",
+                        tmp,
+                        std,
+                        row["new_bytes"],
+                        "reconcile: second rename completed",
+                    ),
                 )
                 return
-            return self._fail(row, "reconcile: swap interrupted and the old product is missing")
-        if tmp.exists() and marker_sha1(tmp) == sha and std.exists() and not prod.exists():
+            return self._fail(
+                row, "reconcile: swap interrupted and the old product is missing"
+            )
+        if (
+            tmp.exists()
+            and marker_sha1(tmp) == sha
+            and std.exists()
+            and not prod.exists()
+        ):
             note = "swap had not started; back to written"
-            self.ledger.update(key, state="written", event=("reconcile", None, None, None, note))
+            self.ledger.update(
+                key, state="written", event=("reconcile", None, None, None, note)
+            )
             return
-        self._fail(row, f"reconcile: swap state unclear (std {std.exists()}, tmp {tmp.exists()}, prod {prod.exists()})")
+        self._fail(
+            row,
+            f"reconcile: swap state unclear (std {std.exists()}, tmp {tmp.exists()}, prod {prod.exists()})",
+        )
 
     def _fail(self, row: dict, error: str) -> None:
         self._log(f"{row['key']}: FAILED: {error}")
@@ -1692,16 +2024,29 @@ class Runner:
                 rows = [dict(r) for r in c.execute(q, (*states, now))]
                 rows.sort(key=lambda r: (states.index(r["state"]), r["key"]))
             else:
-                rows = [dict(r) for r in c.execute("SELECT * FROM datasets WHERE state = 'queued' AND owner IS NULL")]
+                rows = [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT * FROM datasets WHERE state = 'queued' AND owner IS NULL"
+                    )
+                ]
                 for r in rows:
                     lab = labels.get(r["key"])
                     if lab != r["label"]:
                         self.ledger._set(c, r["key"], {"label": lab})
-                        self.ledger._event(c, r["key"], "label", note=f"{r['label']} -> {lab}")
+                        self.ledger._event(
+                            c, r["key"], "label", note=f"{r['label']} -> {lab}"
+                        )
                         r["label"] = lab
                     if lab == "delete":
-                        self.ledger._set(c, r["key"], {"state": "skipped", "reason": "delete"})
-                rows = [r for r in rows if r["label"] != "delete" and (r["defer_until"] or 0) <= now]
+                        self.ledger._set(
+                            c, r["key"], {"state": "skipped", "reason": "delete"}
+                        )
+                rows = [
+                    r
+                    for r in rows
+                    if r["label"] != "delete" and (r["defer_until"] or 0) <= now
+                ]
                 rows.sort(
                     key=lambda r: (
                         r["progress_t"] == 0,
@@ -1717,17 +2062,32 @@ class Runner:
             row = rows[0]
             fields = {"owner": self.worker, "defer_until": None}
             if not finishing:
-                fields.update(state="running", gpu=self.gpu, label_at_pick=row["label"], started_at=_now_iso())
+                fields.update(
+                    state="running",
+                    gpu=self.gpu,
+                    label_at_pick=row["label"],
+                    started_at=_now_iso(),
+                )
             self.ledger._set(c, row["key"], fields)
-            self.ledger._event(c, row["key"], "claim", note=f"{self.worker} ({row['state']})")
+            self.ledger._event(
+                c, row["key"], "claim", note=f"{self.worker} ({row['state']})"
+            )
         return self.ledger.get(row["key"])
 
-    def _defer(self, row: dict, why: str, seconds: float, state: str | None = None) -> None:
+    def _defer(
+        self, row: dict, why: str, seconds: float, state: str | None = None
+    ) -> None:
         self._log(f"{row['key']}: deferred {seconds:.0f} s: {why}")
-        fields = {"owner": None, "defer_until": time.time() + seconds, "reason": f"waiting: {why}"}
+        fields = {
+            "owner": None,
+            "defer_until": time.time() + seconds,
+            "reason": f"waiting: {why}",
+        }
         if state:
             fields["state"] = state
-        self.ledger.update(row["key"], event=("deferred", None, None, None, why), **fields)
+        self.ledger.update(
+            row["key"], event=("deferred", None, None, None, why), **fields
+        )
 
     def swap_held(self) -> str | None:
         """Why no swap may happen now (`OPYM_ONCE_SWAP=0`, or D10's deploy order,
@@ -1751,7 +2111,9 @@ class Runner:
     def _hold_delete(self, row: dict) -> None:
         """State `held` (label changed to delete): nothing renamed or removed after this;
         `retry` puts it back to the state it was held in."""
-        self._log(f"{row['key']}: held in {row['state']}: {HELD_DELETE}; nothing more is touched")
+        self._log(
+            f"{row['key']}: held in {row['state']}: {HELD_DELETE}; nothing more is touched"
+        )
         self.ledger.update(
             row["key"],
             state="held",
@@ -1759,7 +2121,13 @@ class Runner:
             failed_state=row["state"],
             label="delete",
             owner=None,
-            event=("held", None, None, None, f"{HELD_DELETE} (in {row['state']}); nothing touched"),
+            event=(
+                "held",
+                None,
+                None,
+                None,
+                f"{HELD_DELETE} (in {row['state']}); nothing touched",
+            ),
         )
 
     def _wait_idle(self, key: str, t: int) -> bool:
@@ -1780,7 +2148,9 @@ class Runner:
 
     def provenance(self) -> dict:
         if self._prov is None:
-            self._prov = self.lane.provenance() if hasattr(self.lane, "provenance") else {}
+            self._prov = (
+                self.lane.provenance() if hasattr(self.lane, "provenance") else {}
+            )
         return self._prov
 
     def _gate(self, key: str):
@@ -1816,14 +2186,21 @@ class Runner:
         need = row["est_bytes"] or 0
         free = self._disk_free(tmp.parent.parent)
         if free * 1e9 < need + self.cfg.min_free_disk_gb * 1e9:
-            self._defer(row, f"disk: {free:.0f} GB free, need {need / 1e9:.0f} GB + reserve", 600, "queued")
+            self._defer(
+                row,
+                f"disk: {free:.0f} GB free, need {need / 1e9:.0f} GB + reserve",
+                600,
+                "queued",
+            )
             self.ledger.heartbeat(self.worker, self.gpu, "waiting: disk space", key)
             return False
         dev = self._cuda_probe() if self._cuda_probe is not None else None
         if self._cuda_probe is not None and dev is None:
             # `work` waits for CUDA before claiming; this catches it lost since: never failed
             self._defer(row, "CUDA unavailable in this worker", 600, "queued")
-            self.ledger.heartbeat(self.worker, self.gpu, "waiting: CUDA unavailable", key)
+            self.ledger.heartbeat(
+                self.worker, self.gpu, "waiting: CUDA unavailable", key
+            )
             return False
         if not tmp.exists():
             with self.ledger.txn() as c:
@@ -1833,7 +2210,12 @@ class Runner:
         stores = json.loads(row["raw_stores"])
         # the current provenance, also on a resume: the lane keeps the store's original and
         # appends this one to its record's `provenance_resumes` (commits are not pixels)
-        prov = dict(self.provenance(), dataset_key=key, n_t_used=row["n_t_used"], n_t_declared=row["n_t_declared"])
+        prov = dict(
+            self.provenance(),
+            dataset_key=key,
+            n_t_used=row["n_t_used"],
+            n_t_declared=row["n_t_declared"],
+        )
         if dev is not None:
             prov["cuda_device"] = {"name": dev["name"], "index": int(dev["index"])}
         event = None
@@ -1842,9 +2224,13 @@ class Runner:
         except ValueError:
             old = None
         if isinstance(old, dict):
-            old.pop("orientation_check", None)  # added after a write (OME-TIFF), not a lane input
+            old.pop(
+                "orientation_check", None
+            )  # added after a write (OME-TIFF), not a lane input
         if tmp.exists() and isinstance(old, dict) and old != prov:
-            keys = sorted(k for k in old.keys() | prov.keys() if old.get(k) != prov.get(k))
+            keys = sorted(
+                k for k in old.keys() | prov.keys() if old.get(k) != prov.get(k)
+            )
             changed = ", ".join(f"{k}: {old.get(k)} -> {prov.get(k)}" for k in keys)
             event = ("provenance-resume", tmp, None, None, changed)
             self._log(f"{key}: resuming {tmp} under another provenance ({changed})")
@@ -1853,9 +2239,15 @@ class Runner:
         else:
             dev_fields = {}
         self.ledger.update(
-            key, provenance=json.dumps(prov), route_version=self.lane.route_version, event=event, **dev_fields
+            key,
+            provenance=json.dumps(prov),
+            route_version=self.lane.route_version,
+            event=event,
+            **dev_fields,
         )
-        self._log(f"{key}: writing {tmp} (t 0..{row['n_t_used'] - 1} of {row['n_t_declared']}, {row['n_c']} ch)")
+        self._log(
+            f"{key}: writing {tmp} (t 0..{row['n_t_used'] - 1} of {row['n_t_declared']}, {row['n_c']} ch)"
+        )
         while True:
             self._paused = None
             try:
@@ -1874,7 +2266,9 @@ class Runner:
                     raise
                 # a half-written store with other pixel inputs (route version, settings, PSF, decon
                 # parameters, T) or not the lane's: never mixed, never removed. Other commits resume.
-                self._fail(row, f"lane refused (temporary store left for the operator): {e}")
+                self._fail(
+                    row, f"lane refused (temporary store left for the operator): {e}"
+                )
                 return False
             if res.complete:
                 return True
@@ -1882,7 +2276,11 @@ class Runner:
                 # sticky (a rescan's directory count would queue it again); `retry` re-queues
                 err = f"{LANE_SKIP}gap inside the prefix, t={res.missing[:5]} absent"
                 self.ledger.update(
-                    key, state="skipped", reason=err, owner=None, event=("skipped", tmp, None, None, err)
+                    key,
+                    state="skipped",
+                    reason=err,
+                    owner=None,
+                    event=("skipped", tmp, None, None, err),
                 )
                 return False
             if self._paused is None or self.stop.is_set():
@@ -1891,7 +2289,16 @@ class Runner:
             # worker's GPU memory, wait for idle, then run the same dataset again
             t, why = self._paused
             self._log(f"{key}: paused before t={t}: {why}; GPU memory freed")
-            self.ledger.update(key, event=("paused", tmp, None, None, f"before t={t}: {why}; GPU memory freed"))
+            self.ledger.update(
+                key,
+                event=(
+                    "paused",
+                    tmp,
+                    None,
+                    None,
+                    f"before t={t}: {why}; GPU memory freed",
+                ),
+            )
             if hasattr(self.lane, "free_memory"):
                 self.lane.free_memory(drop=True)
             t0 = time.monotonic()
@@ -1905,7 +2312,9 @@ class Runner:
             self.ledger.update(key, event=("resumed", tmp, None, None, f"at t={t}"))
         note = "stopped" if self.stop.is_set() else "lane returned incomplete"
         self._log(f"{key}: {note} at t={self.ledger.get(key)['last_t']}; resumable")
-        self.ledger.update(key, state="queued", owner=None, event=("stopped", tmp, None, None, note))
+        self.ledger.update(
+            key, state="queued", owner=None, event=("stopped", tmp, None, None, note)
+        )
         return False
 
     def verify(self, row: dict) -> dict | None:
@@ -1916,7 +2325,12 @@ class Runner:
         std = Path(row["std_path"])
         old_t = store_t(std) if std.exists() and not std.is_symlink() else None
         try:
-            sha = verify_product(tmp, route_version=self.lane.route_version, n_t=row["n_t_used"], n_c=row["n_c"])
+            sha = verify_product(
+                tmp,
+                route_version=self.lane.route_version,
+                n_t=row["n_t_used"],
+                n_c=row["n_c"],
+            )
         except VerifyError as e:
             self._fail(row, str(e))
             return None
@@ -1951,11 +2365,18 @@ class Runner:
             done = json.loads(row.get("orient_check") or "null")
         except ValueError:
             done = None
-        if isinstance(done, dict) and done.get("passed") is True and done.get("marker_sha1") == sha:
+        if (
+            isinstance(done, dict)
+            and done.get("passed") is True
+            and done.get("marker_sha1") == sha
+        ):
             return True
         self.ledger.heartbeat(self.worker, self.gpu, "checking orientation", key)
         if not std.is_dir() or std.is_symlink():
-            res = {"passed": False, "summary": f"no old product at {std} to check against"}
+            res = {
+                "passed": False,
+                "summary": f"no old product at {std} to check against",
+            }
         else:
             res = orientation_check(tmp, std, row["n_t_used"])
         res = dict(res, marker_sha1=sha, new=str(tmp), old=str(std), at=_now_iso())
@@ -1972,8 +2393,18 @@ class Runner:
             self.ledger.update(key, event=event, **fields)
             return True
         why = f"{ORIENT_HELD}: {res['summary']}"
-        self.ledger.update(key, state="held", reason=why, failed_state="written", owner=None, event=event, **fields)
-        self.ledger.event(key, "held", None, None, None, f"{why}; nothing renamed, {tmp} kept")
+        self.ledger.update(
+            key,
+            state="held",
+            reason=why,
+            failed_state="written",
+            owner=None,
+            event=event,
+            **fields,
+        )
+        self.ledger.event(
+            key, "held", None, None, None, f"{why}; nothing renamed, {tmp} kept"
+        )
         return False
 
     def _skip_uncovered(self, row: dict, std: Path, tmp: Path) -> bool:
@@ -1985,18 +2416,30 @@ class Runner:
             return False
         err = f"{COVER_SKIP}{why}"
         self._log(f"{row['key']}: skipped: {err} (temporary store kept)")
-        self.ledger.update(row["key"], state="skipped", reason=err, owner=None, event=("skipped", tmp, std, None, err))
+        self.ledger.update(
+            row["key"],
+            state="skipped",
+            reason=err,
+            owner=None,
+            event=("skipped", tmp, std, None, err),
+        )
         return True
 
     def swap(self, row: dict) -> dict | None:
         """Steps 3-4 up to the renames and the read-back. The row, or None (deferred or failed)."""
         key = row["key"]
-        std, tmp, prod = Path(row["std_path"]), Path(row["tmp_path"]), Path(row["prod_path"])
+        std, tmp, prod = (
+            Path(row["std_path"]),
+            Path(row["tmp_path"]),
+            Path(row["prod_path"]),
+        )
         if marker_sha1(tmp) != row["marker_sha1"]:
             self._fail(row, f"{tmp} changed since it was verified")
             return None
         stores = [Path(s) for s in json.loads(row["raw_stores"])]
-        busy = dataset_busy(key, Path(row["leaf"]), stores, self._activity(), self.cfg.settle_s)
+        busy = dataset_busy(
+            key, Path(row["leaf"]), stores, self._activity(), self.cfg.settle_s
+        )
         if busy:
             self._defer(row, busy, 300)
             return None
@@ -2025,26 +2468,48 @@ class Runner:
             state="swapping",
             old_existed=int(old),
             old_bytes=old_bytes,
-            event=("swap-intent", std if old else None, prod if old else None, old_bytes, f"then {tmp} -> {std}"),
+            event=(
+                "swap-intent",
+                std if old else None,
+                prod if old else None,
+                old_bytes,
+                f"then {tmp} -> {std}",
+            ),
         )
         if old:
             self._do_rename(std, prod)
             self.ledger.event(key, "rename", std, prod, old_bytes, "old product aside")
         self._do_rename(tmp, std)
-        self.ledger.event(key, "rename", tmp, std, row["new_bytes"], "once product to the standard name")
+        self.ledger.event(
+            key,
+            "rename",
+            tmp,
+            std,
+            row["new_bytes"],
+            "once product to the standard name",
+        )
         from opym.store import once_product
 
         if once_product(std) is None or marker_sha1(std) != row["marker_sha1"]:
-            self._fail(dict(row, state="swapping"), f"{std} does not read back as the verified product after the swap")
+            self._fail(
+                dict(row, state="swapping"),
+                f"{std} does not read back as the verified product after the swap",
+            )
             return None
         self.ledger.update(
-            key, state="swapped", reason=None, swapped_at=_now_iso(), event=("swapped", std, None, None, None)
+            key,
+            state="swapped",
+            reason=None,
+            swapped_at=_now_iso(),
+            event=("swapped", std, None, None, None),
         )
         try:
             tmp.parent.rmdir()  # viewer/.once, only if empty
         except OSError:
             pass
-        self._log(f"{key}: swapped ({'old kept as ' + prod.name if old else 'there was no old product'})")
+        self._log(
+            f"{key}: swapped ({'old kept as ' + prod.name if old else 'there was no old product'})"
+        )
         return self.ledger.get(key)
 
     def finish(self, row: dict) -> None:
@@ -2062,10 +2527,16 @@ class Runner:
                 return
             self.ledger.heartbeat(self.worker, self.gpu, "rebuilding mip_movies", key)
             movies = self._rebuild(Path(row["leaf"]), Path(row["std_path"]))
-            self.ledger.event(key, "mip_movies", None, movies, None, "rebuilt from the once product")
+            self.ledger.event(
+                key, "mip_movies", None, movies, None, "rebuilt from the once product"
+            )
             if not row["old_existed"]:
                 self.ledger.update(
-                    key, state="done", owner=None, done_at=_now_iso(), event=("done", None, None, None, None)
+                    key,
+                    state="done",
+                    owner=None,
+                    done_at=_now_iso(),
+                    event=("done", None, None, None, None),
                 )
                 return
             tiff_hold = self.cfg.tiff_hold and row.get("raw_kind") == RAW_TIFF
@@ -2073,9 +2544,16 @@ class Runner:
                 if key in self.cfg.hold:
                     why = "OPYM_ONCE_HOLD"
                 else:
-                    why = "OPYM_ONCE_KEEP_OLD" if self.cfg.keep_old else "OPYM_ONCE_TIFF_HOLD"
+                    why = (
+                        "OPYM_ONCE_KEEP_OLD"
+                        if self.cfg.keep_old
+                        else "OPYM_ONCE_TIFF_HOLD"
+                    )
                 self.ledger.update(
-                    key, state="hold_old", owner=None, event=("hold_old", row["prod_path"], None, None, why)
+                    key,
+                    state="hold_old",
+                    owner=None,
+                    event=("hold_old", row["prod_path"], None, None, why),
                 )
                 self._log(f"{key}: old product kept ({why}); `release-old` removes it")
                 return
@@ -2087,7 +2565,11 @@ class Runner:
         key = row["key"]
         prod = Path(row["prod_path"])
         if row["state"] != "releasing":
-            self.ledger.update(key, state="releasing", event=("release-intent", prod, None, row["old_bytes"], None))
+            self.ledger.update(
+                key,
+                state="releasing",
+                event=("release-intent", prod, None, row["old_bytes"], None),
+            )
             row = self.ledger.get(key)
         refusals = release_refusals(row, self._activity(), self.cfg.settle_s)
         if refusals:
@@ -2103,14 +2585,20 @@ class Runner:
             self._fail(row, f"release refused: {note}")
             return False
         if not operator:  # `release-old <key>` is the operator's own call
-            deleted = self._label_is_delete(row)  # re-read immediately before the removal
+            deleted = self._label_is_delete(
+                row
+            )  # re-read immediately before the removal
             if deleted is None:
                 return False
             if deleted:
                 self._hold_delete(row)
                 return False
         if not self._remove(prod, self.stop):
-            self.ledger.update(key, owner=None, event=("release-paused", prod, None, None, "stop requested"))
+            self.ledger.update(
+                key,
+                owner=None,
+                event=("release-paused", prod, None, None, "stop requested"),
+            )
             return False
         self.ledger.update(
             key,
@@ -2120,7 +2608,9 @@ class Runner:
             done_at=_now_iso(),
             event=("removed", prod, None, row["old_bytes"], None),
         )
-        self._log(f"{key}: old product removed ({(row['old_bytes'] or 0) / 1e9:.1f} GB): done")
+        self._log(
+            f"{key}: old product removed ({(row['old_bytes'] or 0) / 1e9:.1f} GB): done"
+        )
         return True
 
     def process(self, row: dict) -> None:
@@ -2145,7 +2635,10 @@ class Runner:
             if held:
                 self._log(f"{row['key']}: left at written, swaps held: {held}")
                 self.ledger.update(
-                    row["key"], owner=None, reason=f"swap held: {held}", event=("swap-held", None, None, None, held)
+                    row["key"],
+                    owner=None,
+                    reason=f"swap held: {held}",
+                    event=("swap-held", None, None, None, held),
                 )
                 return
             self.ledger.heartbeat(self.worker, self.gpu, "swapping", row["key"])
@@ -2161,12 +2654,24 @@ class Runner:
         cur = self.ledger.get(key) or row
         attempts = (cur["attempts"] or 0) + 1
         err = f"{type(exc).__name__}: {exc}"
-        self._log(f"{key}: error in {cur['state']} (attempt {attempts}): {err}\n{traceback.format_exc()}")
+        self._log(
+            f"{key}: error in {cur['state']} (attempt {attempts}): {err}\n{traceback.format_exc()}"
+        )
         if cur["state"] == "swapping":
             # a rename failed: settle the names now, as a restart would
-            self.ledger.update(key, attempts=attempts, error=err, event=("error", None, None, None, err))
+            self.ledger.update(
+                key,
+                attempts=attempts,
+                error=err,
+                event=("error", None, None, None, err),
+            )
             cur = self.ledger.get(key)
-            self._reconcile_swap(cur, Path(cur["std_path"]), Path(cur["tmp_path"]), Path(cur["prod_path"]))
+            self._reconcile_swap(
+                cur,
+                Path(cur["std_path"]),
+                Path(cur["tmp_path"]),
+                Path(cur["prod_path"]),
+            )
             return
         if attempts >= MAX_ATTEMPTS:
             self.ledger.update(key, attempts=attempts)
@@ -2190,18 +2695,31 @@ class Runner:
         said = None
         while not self.stop.is_set():
             if self._cuda_probe is not None and self._cuda_probe() is None:
-                kind, why = "cuda", "CUDA unavailable in this process (torch.cuda.is_available() is False)"
+                kind, why = (
+                    "cuda",
+                    "CUDA unavailable in this process (torch.cuda.is_available() is False)",
+                )
                 short = "waiting: CUDA unavailable"
             else:
                 free = self._free_vram()
-                own = self.lane.own_vram_gb() if hasattr(self.lane, "own_vram_gb") else 0.0
+                own = (
+                    self.lane.own_vram_gb()
+                    if hasattr(self.lane, "own_vram_gb")
+                    else 0.0
+                )
                 if free is not None and free + own >= self.cfg.min_free_vram_gb:
                     return True
                 if free is None:
-                    kind, why = "unknown", f"free VRAM of GPU {self.gpu} unknown (nvidia-smi unreadable)"
+                    kind, why = (
+                        "unknown",
+                        f"free VRAM of GPU {self.gpu} unknown (nvidia-smi unreadable)",
+                    )
                     short = "waiting for VRAM (free unknown)"
                 else:
-                    kind, why = "low", f"{free:.1f} GB VRAM free < {self.cfg.min_free_vram_gb:g} GB"
+                    kind, why = (
+                        "low",
+                        f"{free:.1f} GB VRAM free < {self.cfg.min_free_vram_gb:g} GB",
+                    )
                     short = f"waiting for VRAM ({free:.0f} GB free)"
             if kind != said:
                 self._log(f"not starting a dataset: {why}")
@@ -2236,13 +2754,17 @@ class Runner:
                 if cur and cur["owner"] == self.worker:
                     self.ledger.update(row["key"], owner=None)
                 # between datasets: not the last one's line (a VRAM or queue wait says so next)
-                self.ledger.heartbeat(self.worker, self.gpu, "idle: claiming the next dataset")
+                self.ledger.heartbeat(
+                    self.worker, self.gpu, "idle: claiming the next dataset"
+                )
         self.ledger.heartbeat(self.worker, self.gpu, "stopped")
 
     def release_old(self, key: str) -> bool:
         row = self.ledger.get(key)
         if row is None or row["state"] != "hold_old":
-            raise SystemExit(f"{key}: not held (state {row['state'] if row else 'unknown'})")
+            raise SystemExit(
+                f"{key}: not held (state {row['state'] if row else 'unknown'})"
+            )
         return self.release(row, operator=True)
 
     def retry(self, key: str) -> None:
@@ -2250,13 +2772,24 @@ class Runner:
         is settled by the next start's reconcile; a held one is held again if its label
         is still delete); a lane-found or coverage skip back to queued."""
         row = self.ledger.get(key)
-        sticky = row is not None and row["state"] == "skipped" and (row["reason"] or "").startswith(STICKY_SKIPS)
+        sticky = (
+            row is not None
+            and row["state"] == "skipped"
+            and (row["reason"] or "").startswith(STICKY_SKIPS)
+        )
         if row is None or (row["state"] not in ("failed", "held") and not sticky):
-            raise SystemExit(f"{key}: not failed or held (state {row['state'] if row else 'unknown'})")
+            raise SystemExit(
+                f"{key}: not failed or held (state {row['state'] if row else 'unknown'})"
+            )
         back = "queued" if sticky else (row["failed_state"] or "queued")
         back = "queued" if back in ("running", "queued") else back
         self.ledger.update(
-            key, state=back, attempts=0, error=None, reason=None, event=("retry", None, None, None, f"-> {back}")
+            key,
+            state=back,
+            attempts=0,
+            error=None,
+            reason=None,
+            event=("retry", None, None, None, f"-> {back}"),
         )
 
 
@@ -2280,11 +2813,15 @@ def build_status(ledger: Ledger, cfg: Config) -> dict:
         lab = r["label"] or "none"
         counts.setdefault(lab, dict.fromkeys(STATES, 0))[r["state"]] += 1
         item = {"key": r["key"]}
-        if r["state"] in ("skipped", "held", "failed") or (r["state"] == "written" and r["reason"]):
+        if r["state"] in ("skipped", "held", "failed") or (
+            r["state"] == "written" and r["reason"]
+        ):
             item["why"] = r["error"] if r["state"] == "failed" else r["reason"]
         per_label.setdefault(lab, {}).setdefault(r["state"], []).append(item)
     now = time.time()
-    vol_30 = ledger.query("SELECT COALESCE(SUM(n_c), 0) AS n FROM timepoints WHERE at > ?", (now - 1800,))[0]["n"]
+    vol_30 = ledger.query(
+        "SELECT COALESCE(SUM(n_c), 0) AS n FROM timepoints WHERE at > ?", (now - 1800,)
+    )[0]["n"]
     vol_done = ledger.query("SELECT COALESCE(SUM(n_c), 0) AS n FROM timepoints")[0]["n"]
     left = sum(
         max(0, (r["n_t_used"] or 0) - (r["progress_t"] or 0)) * (r["n_c"] or 0)
@@ -2292,7 +2829,10 @@ def build_status(ledger: Ledger, cfg: Config) -> dict:
         if r["state"] in ("queued", "running")
     )
     est_left = sum(
-        int((r["est_bytes"] or 0) * (1 - (r["progress_t"] or 0) / max(1, r["n_t_used"] or 1)))
+        int(
+            (r["est_bytes"] or 0)
+            * (1 - (r["progress_t"] or 0) / max(1, r["n_t_used"] or 1))
+        )
         for r in rows
         if r["state"] in ("queued", "running")
     )
@@ -2304,7 +2844,10 @@ def build_status(ledger: Ledger, cfg: Config) -> dict:
             w["progress"] = f"{row['progress_t']}/{row['n_t_used']} t"
     versions: dict[str, int] = {}
     for r in rows:
-        if r["state"] in ("done", "hold_old", "swapped", "releasing") and r["route_version"]:
+        if (
+            r["state"] in ("done", "hold_old", "swapped", "releasing")
+            and r["route_version"]
+        ):
             versions[r["route_version"]] = versions.get(r["route_version"], 0) + 1
     return {
         "updated_at": _now_iso(),
@@ -2324,7 +2867,11 @@ def build_status(ledger: Ledger, cfg: Config) -> dict:
         "volumes_per_min_30min": round(vol_30 / 30.0, 2),
         "volumes_done": vol_done,
         "volumes_left": left,
-        "bytes_written": sum(r["new_bytes"] or 0 for r in rows if r["state"] in ("done", "hold_old", "swapped")),
+        "bytes_written": sum(
+            r["new_bytes"] or 0
+            for r in rows
+            if r["state"] in ("done", "hold_old", "swapped")
+        ),
         "bytes_freed": sum(r["old_bytes"] or 0 for r in rows if r["released_at"]),
         "bytes_projected_left": est_left,
         "route_versions": versions,
@@ -2343,7 +2890,18 @@ def write_status(ledger: Ledger, cfg: Config) -> dict:
 
 
 def format_status(st: dict) -> str:
-    cols = ("queued", "running", "written", "swapped", "releasing", "hold_old", "done", "held", "skipped", "failed")
+    cols = (
+        "queued",
+        "running",
+        "written",
+        "swapped",
+        "releasing",
+        "hold_old",
+        "done",
+        "held",
+        "skipped",
+        "failed",
+    )
     lines = [f"once roll  {st['updated_at']}  ledger {st['ledger']}"]
     lines.append(f"{'label':12s}" + "".join(f"{c:>10s}" for c in cols))
     for lab, cnt in st["counts"].items():
@@ -2352,7 +2910,9 @@ def format_status(st: dict) -> str:
         lines.append(f"{lab:12s}" + "".join(f"{cnt.get(c, 0):>10d}" for c in cols))
     for w in st["workers"]:
         prog = f" {w['progress']}" if w.get("progress") else ""
-        lines.append(f"{w['worker']} (pid {w['pid']}): {w['state']} {w['key'] or ''}{prog}  ({w['age_s']} s ago)")
+        lines.append(
+            f"{w['worker']} (pid {w['pid']}): {w['state']} {w['key'] or ''}{prog}  ({w['age_s']} s ago)"
+        )
     lines.append(
         f"rate {st['volumes_per_min_30min']} volumes/min (last 30 min); "
         f"volumes done {st['volumes_done']}, left {st['volumes_left']}"
@@ -2372,10 +2932,15 @@ def format_status(st: dict) -> str:
         for item in by_state.get("written", []):
             if item.get("why"):
                 held_at_written[item["why"]] = held_at_written.get(item["why"], 0) + 1
-    lines += [f"written, not swapped: {n} ({why})" for why, n in held_at_written.items()]
+    lines += [
+        f"written, not swapped: {n} ({why})" for why, n in held_at_written.items()
+    ]
     if reasons:
         lines.append("skipped (not delete), by reason:")
-        lines += [f"  {n:4d}  {why}" for why, n in sorted(reasons.items(), key=lambda kv: -kv[1])]
+        lines += [
+            f"  {n:4d}  {why}"
+            for why, n in sorted(reasons.items(), key=lambda kv: -kv[1])
+        ]
     for lab, by_state in st["datasets"].items():
         for item in by_state.get("held", []):
             lines.append(f"HELD [{lab}] {item['key']}: {item['why']}")
@@ -2387,7 +2952,9 @@ def format_status(st: dict) -> str:
 # --- plan (dry run) -----------------------------------------------------------------------
 
 
-def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_show) -> dict:
+def plan(
+    cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_show
+) -> dict:
     """What `run` would do per dataset, totals, and the skip list. Writes nothing."""
     from opym.registry import connect_ro
 
@@ -2395,15 +2962,26 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
     if cfg.ledger.exists():
         with connect_ro(cfg.ledger) as conn:
             if conn is not None:
-                done = {r["key"]: r["state"] for r in conn.execute("SELECT key, state FROM datasets")}
+                done = {
+                    r["key"]: r["state"]
+                    for r in conn.execute("SELECT key, state FROM datasets")
+                }
     cands = scan(cfg)
-    todo = [c for c in cands if c.reason is None and not c.old_is_once and done.get(c.key) not in ("done", "hold_old")]
+    todo = [
+        c
+        for c in cands
+        if c.reason is None
+        and not c.old_is_once
+        and done.get(c.key) not in ("done", "hold_old")
+    ]
     skipped = [c for c in cands if c.reason is not None]
 
     def p(s: str = "") -> None:
         print(s, file=out)
 
-    p(f"once roll plan (dry run; nothing written)  registry {cfg.registry}  triage {cfg.triage}")
+    p(
+        f"once roll plan (dry run; nothing written)  registry {cfg.registry}  triage {cfg.triage}"
+    )
     for i, c in enumerate(todo, 1):
         tiff = c.raw_kind == RAW_TIFF
         hold = cfg.keep_old or c.key in cfg.hold or (tiff and cfg.tiff_hold)
@@ -2429,7 +3007,9 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
     vols = sum(c.n_t_used * c.n_c for c in todo)
     nbytes = sum(c.est_bytes for c in todo)
     p()
-    p(f"totals: {len(todo)} datasets, {vols} volumes, ~{nbytes / 1e12:.2f} TB projected (once products)")
+    p(
+        f"totals: {len(todo)} datasets, {vols} volumes, ~{nbytes / 1e12:.2f} TB projected (once products)"
+    )
     by_label: dict[str, int] = {}
     by_raw: dict[str, dict[str, int]] = {}
     for c in todo:
@@ -2441,7 +3021,12 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
     held = "OPYM_ONCE_SWAP=0" if not cfg.swap else swap_gate(systemctl)
     p(f"swaps: {'held now: ' + held if held else 'allowed now'}")
     p(f"mirrored-handedness datasets: {MIRRORED_HANDEDNESS}")
-    adopted = [c for c in cands if c.reason is None and (c.old_is_once or done.get(c.key) in ("done", "hold_old"))]
+    adopted = [
+        c
+        for c in cands
+        if c.reason is None
+        and (c.old_is_once or done.get(c.key) in ("done", "hold_old"))
+    ]
     if adopted:
         p(f"already once products: {len(adopted)}")
     reasons: dict[str, list[str]] = {}
@@ -2454,30 +3039,51 @@ def plan(cfg: Config, out=sys.stdout, systemctl: Callable[[], str] = systemctl_s
         if c.reason != "delete" and c.raw_kind != RAW_TIFF:
             p(f"        [{c.label or 'none'}] {c.key}: {c.reason}")
     _plan_tiff(cfg, cands, p)
-    return {"datasets": len(todo), "volumes": vols, "bytes": nbytes, "skipped": len(skipped)}
+    return {
+        "datasets": len(todo),
+        "volumes": vols,
+        "bytes": nbytes,
+        "skipped": len(skipped),
+    }
 
 
 def _plan_tiff(cfg: Config, cands: list[Candidate], p: Callable[[str], None]) -> None:
     """`plan`'s OME-TIFF section: the keep/interrogate ones the roll does not take (each
     with its reason), and the unlabelled ones apart, as totals for the user's word."""
-    keys = "every keep/interrogate one (*)" if TIFF_ALL in cfg.tiff_keys else (sorted(cfg.tiff_keys) or "none")
+    keys = (
+        "every keep/interrogate one (*)"
+        if TIFF_ALL in cfg.tiff_keys
+        else (sorted(cfg.tiff_keys) or "none")
+    )
     tiff = [c for c in cands if c.raw_kind == RAW_TIFF and c.reason != "delete"]
     p()
-    p(f"OME-TIFF raw: {len(tiff)} datasets; OPYM_ONCE_TIFF_KEYS {keys}; old product kept (hold_old): {cfg.tiff_hold}")
+    p(
+        f"OME-TIFF raw: {len(tiff)} datasets; OPYM_ONCE_TIFF_KEYS {keys}; old product kept (hold_old): {cfg.tiff_hold}"
+    )
     labelled = [c for c in tiff if c.label in TIFF_LABELS]
     ready = [c for c in labelled if c.reason is None]
-    p(f"  keep/interrogate: {len(labelled)}; queued above: {len(ready)}; not taken: {len(labelled) - len(ready)}")
+    p(
+        f"  keep/interrogate: {len(labelled)}; queued above: {len(ready)}; not taken: {len(labelled) - len(ready)}"
+    )
     for c in labelled:
         if c.reason is not None:
             step = f"{c.z_step:g} um" if c.z_step else "step ?"
             size = (
-                f"{c.n_c} ch x {c.n_t_declared} t, ~{c.est_bytes / 1e9:.0f} GB" if c.n_t_declared else "size not read"
+                f"{c.n_c} ch x {c.n_t_declared} t, ~{c.est_bytes / 1e9:.0f} GB"
+                if c.n_t_declared
+                else "size not read"
             )
             p(f"        [{c.label}] {c.key}  ({step}, {size}): {c.reason}")
     unl = [c for c in tiff if c.label not in TIFF_LABELS]
     for name, group in (
-        (f"step >= {MIN_STEP_UM} um", [c for c in unl if c.z_step is not None and c.z_step >= MIN_STEP_UM]),
-        ("finer or unknown step", [c for c in unl if c.z_step is None or c.z_step < MIN_STEP_UM]),
+        (
+            f"step >= {MIN_STEP_UM} um",
+            [c for c in unl if c.z_step is not None and c.z_step >= MIN_STEP_UM],
+        ),
+        (
+            "finer or unknown step",
+            [c for c in unl if c.z_step is None or c.z_step < MIN_STEP_UM],
+        ),
     ):
         grid = [c for c in group if c.n_t_declared]
         vols = sum(c.n_t_declared * c.n_c for c in grid)
@@ -2501,7 +3107,9 @@ def acquire_lock(ledger_path: Path):
     except OSError as exc:
         handle.close()
         if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
-            raise SystemExit(f"another once roll holds {lock}; stop it first (systemctl --user stop opym-once-roll)")
+            raise SystemExit(
+                f"another once roll holds {lock}; stop it first (systemctl --user stop opym-once-roll)"
+            )
         raise
     handle.seek(0)
     handle.truncate()
@@ -2514,7 +3122,9 @@ def run_service(cfg: Config) -> int:
     """Reconcile, scan, then one worker process per GPU; rescan and rewrite the status
     file until SIGTERM."""
     if cfg.psf is None or not cfg.psf.is_file():
-        log(f"OPYM_DECON_PSF is not a file ({cfg.psf}); not starting (exit {CONFIG_ERROR})")
+        log(
+            f"OPYM_DECON_PSF is not a file ({cfg.psf}); not starting (exit {CONFIG_ERROR})"
+        )
         return CONFIG_ERROR
     if not cfg.gpus:
         log(f"OPYM_ONCE_GPUS is empty; not starting (exit {CONFIG_ERROR})")
@@ -2530,20 +3140,31 @@ def run_service(cfg: Config) -> int:
     )
     runner.reconcile()
     cands = runner.sync_scan()
-    log(f"scan: {sum(c.reason is None for c in cands)} ready of {len(cands)} registry datasets")
+    log(
+        f"scan: {sum(c.reason is None for c in cands)} ready of {len(cands)} registry datasets"
+    )
     runner.swap_held()  # logs whether swaps are held, and why
     write_status(runner.ledger, cfg)
     procs = {}
     for gpu in cfg.gpus:
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu, CUDA_DEVICE_ORDER="PCI_BUS_ID", OPYM_ONCE_WORKER_GPU=gpu)
-        procs[gpu] = subprocess.Popen([sys.executable, "-m", "backfill.once_roll", "worker"], env=env)
+        env = dict(
+            os.environ,
+            CUDA_VISIBLE_DEVICES=gpu,
+            CUDA_DEVICE_ORDER="PCI_BUS_ID",
+            OPYM_ONCE_WORKER_GPU=gpu,
+        )
+        procs[gpu] = subprocess.Popen(
+            [sys.executable, "-m", "backfill.once_roll", "worker"], env=env
+        )
         log(f"worker for GPU {gpu}: pid {procs[gpu].pid}")
     rc = 0
     last_scan = last_status = time.monotonic()
     while not stop.is_set():
         dead = {g: p.returncode for g, p in procs.items() if p.poll() is not None}
         if dead:
-            log(f"worker(s) exited: {dead}; stopping the others (the unit restarts on failure)")
+            log(
+                f"worker(s) exited: {dead}; stopping the others (the unit restarts on failure)"
+            )
             rc = 1
             break
         t = time.monotonic()
@@ -2574,21 +3195,29 @@ def worker_main(cfg: Config) -> int:
     runner = Runner(cfg, ProdLane(cfg.psf), gpu=gpu)
     signal.signal(signal.SIGTERM, lambda *_: runner.stop.set())
     signal.signal(signal.SIGINT, lambda *_: runner.stop.set())
-    runner._log(f"started (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES')})")
+    runner._log(
+        f"started (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES')})"
+    )
     runner.work()
     return 0
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m backfill.once_roll", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(
+        prog="python -m backfill.once_roll", description=__doc__.split("\n\n")[0]
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="the service: reconcile, scan, one worker per GPU")
     sub.add_parser("plan", help="dry run over the whole queue; writes nothing")
     s = sub.add_parser("status", help="counts, GPUs, rate, what is left")
     s.add_argument("--json", action="store_true")
-    r = sub.add_parser("release-old", help="remove the kept old product of held datasets")
+    r = sub.add_parser(
+        "release-old", help="remove the kept old product of held datasets"
+    )
     r.add_argument("keys", nargs="+")
-    rt = sub.add_parser("retry", help="put failed datasets back at the step they failed in")
+    rt = sub.add_parser(
+        "retry", help="put failed datasets back at the step they failed in"
+    )
     rt.add_argument("keys", nargs="+")
     sub.add_parser("worker", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -2611,7 +3240,9 @@ def main(argv=None) -> int:
     for key in a.keys:
         if a.cmd == "release-old":
             ok = runner.release_old(key)
-            print(f"{key}: {'released' if ok else 'not released (see the log line above)'}")
+            print(
+                f"{key}: {'released' if ok else 'not released (see the log line above)'}"
+            )
         else:
             runner.retry(key)
             print(f"{key}: back to {runner.ledger.get(key)['state']}")

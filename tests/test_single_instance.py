@@ -43,19 +43,27 @@ def _run_main(monkeypatch, argv):
     return calls
 
 
-def test_main_exits_nonzero_and_does_nothing_while_lock_held(monkeypatch, tmp_path, capsys):
+def test_main_exits_nonzero_and_does_nothing_while_lock_held(
+    monkeypatch, tmp_path, capsys
+):
     registry = tmp_path / "registry.sqlite3"
     holder = cli.acquire_single_instance_lock(registry)
     try:
         calls = _run_main(
             monkeypatch,
-            ["--registry-path", str(registry), "--roots", str(tmp_path), "--retry-failed"],
+            [
+                "--registry-path",
+                str(registry),
+                "--roots",
+                str(tmp_path),
+                "--retry-failed",
+            ],
         )
         with pytest.raises(SystemExit) as exc:
             cli.main()
         assert exc.value.code == 1
-        assert calls == []                      # no pass started
-        assert not registry.exists()            # --retry-failed never touched the registry
+        assert calls == []  # no pass started
+        assert not registry.exists()  # --retry-failed never touched the registry
         assert "already running" in capsys.readouterr().err
     finally:
         holder.close()
@@ -78,7 +86,12 @@ def test_main_dry_run_is_allowed_while_lock_held(monkeypatch, tmp_path):
 def test_main_runs_when_lock_is_free(monkeypatch, tmp_path):
     calls = _run_main(
         monkeypatch,
-        ["--registry-path", str(tmp_path / "registry.sqlite3"), "--roots", str(tmp_path)],
+        [
+            "--registry-path",
+            str(tmp_path / "registry.sqlite3"),
+            "--roots",
+            str(tmp_path),
+        ],
     )
     cli.main()
     assert calls == ["run"]
@@ -86,13 +99,19 @@ def test_main_runs_when_lock_is_free(monkeypatch, tmp_path):
 
 def test_unavailable_lock_fails_open_with_warning(monkeypatch, tmp_path, capsys):
     """ENOLCK is not "already running": a restart loop would leave the backfill down."""
+
     def broken_flock(*a, **k):
         raise OSError(errno.ENOLCK, "No locks available")
 
     monkeypatch.setattr(cli.fcntl, "flock", broken_flock)
     calls = _run_main(
         monkeypatch,
-        ["--registry-path", str(tmp_path / "registry.sqlite3"), "--roots", str(tmp_path)],
+        [
+            "--registry-path",
+            str(tmp_path / "registry.sqlite3"),
+            "--roots",
+            str(tmp_path),
+        ],
     )
     cli.main()
     assert calls == ["run"]

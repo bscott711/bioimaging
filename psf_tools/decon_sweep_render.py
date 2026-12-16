@@ -32,7 +32,9 @@ from psf_tools.decon_sweep_report import CHANNELS, CHANNEL_LABELS, run
 ZOOM_SIZE = 256
 
 
-def pick_zoom_centers(nodecon_c1: np.ndarray, cell_mask: np.ndarray, empty_mask: np.ndarray) -> dict:
+def pick_zoom_centers(
+    nodecon_c1: np.ndarray, cell_mask: np.ndarray, empty_mask: np.ndarray
+) -> dict:
     """One puncta-rich zoom (brightest cell voxel's XY location) and one
     empty-slab zoom (a point deep in the empty mask), both in lab (y,x) at
     a representative z, chosen once so every variant/arm gets the exact
@@ -42,10 +44,14 @@ def pick_zoom_centers(nodecon_c1: np.ndarray, cell_mask: np.ndarray, empty_mask:
 
     cell_z = cell_mask[z_mid]
     if cell_z.any():
-        cy, cx = np.unravel_index(np.argmax(np.where(cell_z, nodecon_c1[z_mid], -1)), cell_z.shape)
+        cy, cx = np.unravel_index(
+            np.argmax(np.where(cell_z, nodecon_c1[z_mid], -1)), cell_z.shape
+        )
     else:
         # fall back to global argmax within cell mask
-        idx = np.unravel_index(np.argmax(np.where(cell_mask, nodecon_c1, -1)), nodecon_c1.shape)
+        idx = np.unravel_index(
+            np.argmax(np.where(cell_mask, nodecon_c1, -1)), nodecon_c1.shape
+        )
         z_mid, cy, cx = idx
 
     empty_z = empty_mask[z_mid]
@@ -78,14 +84,16 @@ def render_xy(vol: np.ndarray, vmin: float, vmax: float, out_png: Path, title: s
     plt.close(fig)
 
 
-def render_ortho(vol: np.ndarray, zoom: dict, vmin: float, vmax: float, out_png: Path, title: str):
+def render_ortho(
+    vol: np.ndarray, zoom: dict, vmin: float, vmax: float, out_png: Path, title: str
+):
     z, (py0, px0), (ey0, ex0) = zoom["z"], zoom["puncta"], zoom["empty"]
     half = ZOOM_SIZE
 
     xz = vol.max(axis=1)  # (z, x)
     yz = vol.max(axis=2)  # (z, y)
-    puncta_zoom = vol[z, py0:py0 + half, px0:px0 + half]
-    empty_zoom = vol[z, ey0:ey0 + half, ex0:ex0 + half]
+    puncta_zoom = vol[z, py0 : py0 + half, px0 : px0 + half]
+    empty_zoom = vol[z, ey0 : ey0 + half, ex0 : ex0 + half]
 
     fig, axes = plt.subplots(1, 4, figsize=(16, 4.2))
     axes[0].imshow(xz, cmap="gray", vmin=vmin, vmax=vmax, aspect="auto")
@@ -104,8 +112,13 @@ def render_ortho(vol: np.ndarray, zoom: dict, vmin: float, vmax: float, out_png:
     plt.close(fig)
 
 
-def find_psfgen_figure(sweep_root: Path, stage_dir: Path, variant_name: str) -> Path | None:
-    for decon_dir in (stage_dir / f"Decon_{variant_name}", sweep_root / f"Decon_{variant_name}"):
+def find_psfgen_figure(
+    sweep_root: Path, stage_dir: Path, variant_name: str
+) -> Path | None:
+    for decon_dir in (
+        stage_dir / f"Decon_{variant_name}",
+        sweep_root / f"Decon_{variant_name}",
+    ):
         hits = list(decon_dir.glob("psfgen/*_figure.png"))
         if hits:
             return hits[0]
@@ -138,13 +151,19 @@ def main():
 
     zoom_by_channel = {}
     for ch in CHANNELS:
-        zoom_by_channel[ch] = pick_zoom_centers(vols[("nodecon", ch)], masks[ch]["cell"], masks[ch]["empty"])
+        zoom_by_channel[ch] = pick_zoom_centers(
+            vols[("nodecon", ch)], masks[ch]["cell"], masks[ch]["empty"]
+        )
         print(f"[zoom] {ch}: {zoom_by_channel[ch]}")
 
     psfgen_dir = render_dir / "psfgen"
     psfgen_dir.mkdir(exist_ok=True)
 
-    manifest = {"channels": {}, "variants": [v["name"] for v in variants], "display_range": display_range}
+    manifest = {
+        "channels": {},
+        "variants": [v["name"] for v in variants],
+        "display_range": display_range,
+    }
 
     # psfgen QC figure is per-variant (PetaKit5D generates one back
     # projector per PSF+alpha+OTFCumThresh, not per channel), computed once

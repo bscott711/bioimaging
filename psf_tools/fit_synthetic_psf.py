@@ -39,25 +39,29 @@ FLOOR = 1.0e-6  # ~10x the measured noise sigma (1.1e-7)
 TAIL_WEIGHT = 0.4
 CORE_WEIGHT = 25.0
 LOSSES = ("log", "linear")
-LIN_CORE_FRAC = 0.05        # linear loss: the log term acts on voxels above this fraction of the data peak
-LIN_CORE_LOG_WEIGHT = 0.02  # ... with this weight (small: the linear term carries the fit)
-D02_BLUR_MAX_PX = 0.5       # D02: residual blur (0.1 um bead + registration) bounded at 0.5 px sigma
+LIN_CORE_FRAC = 0.05  # linear loss: the log term acts on voxels above this fraction of the data peak
+LIN_CORE_LOG_WEIGHT = (
+    0.02  # ... with this weight (small: the linear term carries the fit)
+)
+D02_BLUR_MAX_PX = (
+    0.5  # D02: residual blur (0.1 um bead + registration) bounded at 0.5 px sigma
+)
 
 # name, lo, hi, start
 PARAMS = [
     ("na", 0.25, 1.35, 0.7),
     ("na_ratio", 0.4, 1.8, 1.0),
-    ("z4", -3.0, 3.0, 0.0),    # defocus
-    ("z5", -3.0, 3.0, 0.0),    # astigmatism
+    ("z4", -3.0, 3.0, 0.0),  # defocus
+    ("z5", -3.0, 3.0, 0.0),  # astigmatism
     ("z6", -3.0, 3.0, 0.0),
-    ("z7", -3.0, 3.0, 0.0),    # coma
+    ("z7", -3.0, 3.0, 0.0),  # coma
     ("z8", -3.0, 3.0, 0.0),
-    ("z9", -2.0, 2.0, 0.0),    # trefoil
+    ("z9", -2.0, 2.0, 0.0),  # trefoil
     ("z10", -2.0, 2.0, 0.0),
-    ("z11", -4.0, 4.0, 0.0),   # spherical
-    ("z12", -2.0, 2.0, 0.0),   # secondary astigmatism
+    ("z11", -4.0, 4.0, 0.0),  # spherical
+    ("z12", -2.0, 2.0, 0.0),  # secondary astigmatism
     ("z13", -2.0, 2.0, 0.0),
-    ("z22", -2.0, 2.0, 0.0),   # secondary spherical
+    ("z22", -2.0, 2.0, 0.0),  # secondary spherical
     ("sheet_sigma_um", 0.15, 2.5, 0.6),
     ("tail_frac", 0.0, 0.9, 0.05),
     ("tail_len_um", 0.5, 12.0, 3.0),
@@ -90,7 +94,7 @@ def load_measured(path: Path) -> np.ndarray:
 def params_with(blur_max_px: float | None = None, params=None):
     """PARAMS with the residual-blur upper bounds replaced (None keeps them)."""
     out = []
-    for name, lo, hi, x0 in (params if params is not None else PARAMS):
+    for name, lo, hi, x0 in params if params is not None else PARAMS:
         if blur_max_px is not None and name in ("blur_u_px", "blur_v_px"):
             hi, x0 = blur_max_px, min(x0, blur_max_px)
         out.append((name, lo, hi, x0))
@@ -131,21 +135,39 @@ def diagnostics(x, meas, base) -> dict:
     d = np.clip(meas, 0, None)
     lr = (np.log(mod + FLOOR) - np.log(d + FLOOR))[valid]
     core = (d > 0.05 * d.max()) & valid
-    return {"log_rms": float(np.sqrt(np.mean(lr**2))),
-            "core_rel_err": float(np.sqrt(np.mean(((mod - d)[core] / d.max()) ** 2))),
-            "core_voxels": int(core.sum())}
+    return {
+        "log_rms": float(np.sqrt(np.mean(lr**2))),
+        "core_rel_err": float(np.sqrt(np.mean(((mod - d)[core] / d.max()) ** 2))),
+        "core_voxels": int(core.sum()),
+    }
 
 
 def _one_start(args):
     """One least-squares start (module level so a process pool can run it)."""
     x_start, lo, hi, meas, base, valid, loss, verbose = args
-    r = least_squares(residuals, x_start, bounds=(lo, hi), args=(meas, base, valid, loss),
-                      x_scale=(hi - lo) / 4, diff_step=1e-2, max_nfev=120, verbose=verbose)
+    r = least_squares(
+        residuals,
+        x_start,
+        bounds=(lo, hi),
+        args=(meas, base, valid, loss),
+        x_scale=(hi - lo) / 4,
+        diff_step=1e-2,
+        max_nfev=120,
+        verbose=verbose,
+    )
     return float(np.sqrt(np.mean(r.fun**2))), r.x
 
 
-def fit(meas: np.ndarray, base: OPMPSFModel, starts: int = 3, seed: int = 0, verbose: int = 0,
-        loss: str = "log", params=None, workers: int = 1):
+def fit(
+    meas: np.ndarray,
+    base: OPMPSFModel,
+    starts: int = 3,
+    seed: int = 0,
+    verbose: int = 0,
+    loss: str = "log",
+    params=None,
+    workers: int = 1,
+):
     """Best (cost, x) over `starts` random starts. `params` overrides PARAMS' bounds (see params_with);
     `workers` > 1 runs the starts in parallel processes (the result does not depend on it)."""
     if loss not in LOSSES:
@@ -158,7 +180,11 @@ def fit(meas: np.ndarray, base: OPMPSFModel, starts: int = 3, seed: int = 0, ver
     rng = np.random.default_rng(seed)
     jobs = []
     for s in range(starts):
-        x_start = x0 if s == 0 else np.clip(x0 + rng.normal(0, 0.35, x0.size) * (hi - lo) * 0.3, lo, hi)
+        x_start = (
+            x0
+            if s == 0
+            else np.clip(x0 + rng.normal(0, 0.35, x0.size) * (hi - lo) * 0.3, lo, hi)
+        )
         jobs.append((x_start, lo, hi, meas, base, valid, loss, verbose))
     if workers > 1 and len(jobs) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -171,18 +197,30 @@ def fit(meas: np.ndarray, base: OPMPSFModel, starts: int = 3, seed: int = 0, ver
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--psf", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--dz", type=float, default=0.1)
     ap.add_argument("--wavelength-um", type=float, default=0.515)
     ap.add_argument("--starts", type=int, default=3)
     ap.add_argument("--loss", choices=LOSSES, default="log")
-    ap.add_argument("--blur-max-px", type=float, default=None,
-                    help="upper bound of blur_u_px / blur_v_px (default: the PARAMS bound, 2.0; D02 uses 0.5)")
-    ap.add_argument("--flip-u", choices=("both", "true", "false"), default="both",
-                    help="orientations to fit (u and k flipped together is a symmetry, so two exist)")
-    ap.add_argument("--workers", type=int, default=1, help="parallel starts (processes)")
+    ap.add_argument(
+        "--blur-max-px",
+        type=float,
+        default=None,
+        help="upper bound of blur_u_px / blur_v_px (default: the PARAMS bound, 2.0; D02 uses 0.5)",
+    )
+    ap.add_argument(
+        "--flip-u",
+        choices=("both", "true", "false"),
+        default="both",
+        help="orientations to fit (u and k flipped together is a symmetry, so two exist)",
+    )
+    ap.add_argument(
+        "--workers", type=int, default=1, help="parallel starts (processes)"
+    )
     a = ap.parse_args(argv)
     meas = load_measured(a.psf)
     params = params_with(a.blur_max_px)
@@ -190,24 +228,44 @@ def main(argv=None) -> int:
     results = []
     # flipping u and k together is a symmetry (point reflection) -> only two distinct orientations
     for fu in orient:
-        base = OPMPSFModel(wavelength_um=a.wavelength_um, dz_um=a.dz, flip_u=fu, flip_k=False)
-        cost, x = fit(meas, base, a.starts, loss=a.loss, params=params, workers=a.workers)
+        base = OPMPSFModel(
+            wavelength_um=a.wavelength_um, dz_um=a.dz, flip_u=fu, flip_k=False
+        )
+        cost, x = fit(
+            meas, base, a.starts, loss=a.loss, params=params, workers=a.workers
+        )
         dg = diagnostics(x, meas, base)
         res = {"flip_u": fu, "flip_k": False, "cost": cost, "x": x.tolist(), **dg}
         if a.loss == "linear":
             from psf_tools.psf_lab_metrics import gate_metrics
 
-            res["gate"] = gate_metrics(raw_psf(to_model(x, base), meas.shape), meas, a.dz, fu)
+            res["gate"] = gate_metrics(
+                raw_psf(to_model(x, base), meas.shape), meas, a.dz, fu
+            )
         results.append(res)
         print(f"dz={a.dz} flip_u={fu} loss={a.loss}: cost {cost:.4f} {dg}", flush=True)
         if "gate" in res:
             g = res["gate"]
-            print(f"  gate passed={g['passed']} peak_ratio {g['peak_ratio']:.3f} pearson {g['pearson_r_ge_0.05peak']:.4f} "
-                  f"fwhm model {g['fwhm_model_um']} measured {g['fwhm_measured_um']}", flush=True)
+            print(
+                f"  gate passed={g['passed']} peak_ratio {g['peak_ratio']:.3f} pearson {g['pearson_r_ge_0.05peak']:.4f} "
+                f"fwhm model {g['fwhm_model_um']} measured {g['fwhm_measured_um']}",
+                flush=True,
+            )
     results.sort(key=lambda r: r["cost"])
-    a.out.write_text(json.dumps({"dz": a.dz, "wavelength_um": a.wavelength_um, "loss": a.loss,
-                                 "blur_max_px": a.blur_max_px, "psf": str(a.psf),
-                                 "params": [p[0] for p in params], "results": results}, indent=1))
+    a.out.write_text(
+        json.dumps(
+            {
+                "dz": a.dz,
+                "wavelength_um": a.wavelength_um,
+                "loss": a.loss,
+                "blur_max_px": a.blur_max_px,
+                "psf": str(a.psf),
+                "params": [p[0] for p in params],
+                "results": results,
+            },
+            indent=1,
+        )
+    )
     return 0
 
 

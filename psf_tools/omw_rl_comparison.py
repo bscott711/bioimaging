@@ -41,7 +41,9 @@ DEFAULT_TARGET = Path(
 # This bead PSF predates dz_psf metadata tagging, so its z-step is passed
 # explicitly (bead stack acquired at 0.1 um/step). Same PSF used by the
 # validated angle sweep.
-DEFAULT_PSF = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif")
+DEFAULT_PSF = Path(
+    "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/PSF/20260622_averaged_psf.tif"
+)
 DEFAULT_PSF_DZ_UM = 0.1
 
 SHM_DIR = Path("/dev/shm/opym_jobs")
@@ -56,13 +58,33 @@ def build_variants(alpha_sweep: bool) -> list[dict]:
     artifact can show the sharpness/streak trade-off directly."""
     variants = [
         {"name": "RL_simple_25it", "rl_method": "simple", "iterations": 25},
-        {"name": "OMW_a0.005", "rl_method": "omw", "iterations": 2, "wiener_alpha": 0.005},
-        {"name": "OMW_a0.02", "rl_method": "omw", "iterations": 2, "wiener_alpha": 0.02},
+        {
+            "name": "OMW_a0.005",
+            "rl_method": "omw",
+            "iterations": 2,
+            "wiener_alpha": 0.005,
+        },
+        {
+            "name": "OMW_a0.02",
+            "rl_method": "omw",
+            "iterations": 2,
+            "wiener_alpha": 0.02,
+        },
     ]
     if alpha_sweep:
         variants += [
-            {"name": "OMW_a0.001", "rl_method": "omw", "iterations": 2, "wiener_alpha": 0.001},
-            {"name": "OMW_a0.05", "rl_method": "omw", "iterations": 2, "wiener_alpha": 0.05},
+            {
+                "name": "OMW_a0.001",
+                "rl_method": "omw",
+                "iterations": 2,
+                "wiener_alpha": 0.001,
+            },
+            {
+                "name": "OMW_a0.05",
+                "rl_method": "omw",
+                "iterations": 2,
+                "wiener_alpha": 0.05,
+            },
         ]
     return variants
 
@@ -117,9 +139,11 @@ def run_comparison(
     results = []
     for v in variants:
         name = v["name"]
-        print(f"\n=== {name} ({v['rl_method']}, {v['iterations']} it"
-              + (f", alpha={v['wiener_alpha']}" if "wiener_alpha" in v else "")
-              + ") ===")
+        print(
+            f"\n=== {name} ({v['rl_method']}, {v['iterations']} it"
+            + (f", alpha={v['wiener_alpha']}" if "wiener_alpha" in v else "")
+            + ") ==="
+        )
 
         # Re-stage per variant: run_gpu_pipeline_async rmdir's the shm input
         # after each job, so each variant needs its own fresh copy.
@@ -153,7 +177,8 @@ def run_comparison(
         "channel": channel,
         "roi_side": roi_side,
         "roi": [[roi[0].start, roi[0].stop], [roi[1].start, roi[1].stop]]
-        if roi[0].start is not None else None,
+        if roi[0].start is not None
+        else None,
         "z_step_um": z_step_um,
         "sheet_angle_deg": sheet_angle_deg,
         "variants": results,
@@ -161,7 +186,9 @@ def run_comparison(
     manifest_path = output_base / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2))
     n_ok = sum(r["ok"] for r in results)
-    print(f"\nDone: {n_ok}/{len(results)} variants succeeded. Manifest: {manifest_path}")
+    print(
+        f"\nDone: {n_ok}/{len(results)} variants succeeded. Manifest: {manifest_path}"
+    )
     return manifest
 
 
@@ -171,19 +198,36 @@ def load_dsr(output_file: Path) -> np.ndarray:
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--target", type=Path, default=DEFAULT_TARGET, help="Raw master OME-TIF.")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--target", type=Path, default=DEFAULT_TARGET, help="Raw master OME-TIF."
+    )
     p.add_argument("--psf", type=Path, default=DEFAULT_PSF)
     p.add_argument("--psf-dz-um", type=float, default=DEFAULT_PSF_DZ_UM)
-    p.add_argument("--channel", type=int, default=0, help="Camera/channel index to deconvolve.")
+    p.add_argument(
+        "--channel", type=int, default=0, help="Camera/channel index to deconvolve."
+    )
     p.add_argument("--roi-side", choices=["top", "bottom"], default="top")
-    p.add_argument("--sheet-angle-deg", type=float, default=60.0,
-                   help="Deskew sheet angle (90 - theta); the validated production value is 60.")
-    p.add_argument("--alpha-sweep", action="store_true",
-                   help="Add extra OMW wienerAlpha values (0.001, 0.05) to the comparison.")
-    p.add_argument("--output-base", type=Path, default=None,
-                   help="Where to write per-variant DSR outputs. Defaults to "
-                        "<dataset>/cell_MMStack_Pos0/Decon/OMW_vs_RL_T0.")
+    p.add_argument(
+        "--sheet-angle-deg",
+        type=float,
+        default=60.0,
+        help="Deskew sheet angle (90 - theta); the validated production value is 60.",
+    )
+    p.add_argument(
+        "--alpha-sweep",
+        action="store_true",
+        help="Add extra OMW wienerAlpha values (0.001, 0.05) to the comparison.",
+    )
+    p.add_argument(
+        "--output-base",
+        type=Path,
+        default=None,
+        help="Where to write per-variant DSR outputs. Defaults to "
+        "<dataset>/cell_MMStack_Pos0/Decon/OMW_vs_RL_T0.",
+    )
     return p
 
 

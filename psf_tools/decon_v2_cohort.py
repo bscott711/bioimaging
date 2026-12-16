@@ -27,9 +27,16 @@ import numpy as np
 from opym.lanes import live_lease_active
 from psf_tools import decon_v2_trial as T
 
-CAREAMICS_PY = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/decon_sweeps/envs/careamics/bin/python")
-CONTROLS = ["prod", "prod_cubic"]   # which of them reproduces the stored volume says how it was resampled
-ARMS = ["n2v_synL_bgv2"]   # N2V + the CORRECTED haze floor (`*_bgv2`) + the large synthetic PSF; the old `n2v_synL_bg` used the mislabelled-axes floor
+CAREAMICS_PY = Path(
+    "/mmfs2/scratch/SDSMT.LOCAL/bscott/decon_sweeps/envs/careamics/bin/python"
+)
+CONTROLS = [
+    "prod",
+    "prod_cubic",
+]  # which of them reproduces the stored volume says how it was resampled
+ARMS = [
+    "n2v_synL_bgv2"
+]  # N2V + the CORRECTED haze floor (`*_bgv2`) + the large synthetic PSF; the old `n2v_synL_bg` used the mislabelled-axes floor
 GATE_R = 0.9999
 
 
@@ -37,7 +44,10 @@ def wait_for_live_lane(poll_s: float = 15.0) -> None:
     announced = False
     while live_lease_active():
         if not announced:
-            print("live lease active: pausing GPU work until the acquisition ends", flush=True)
+            print(
+                "live lease active: pausing GPU work until the acquisition ends",
+                flush=True,
+            )
             announced = True
         time.sleep(poll_s)
 
@@ -48,7 +58,7 @@ def train_timepoints(t_star: int, available: list[int], n: int = 5) -> list[int]
         return sorted(available)
     pick = {available[int(round(i))] for i in np.linspace(0, len(available) - 1, n)}
     pick.add(t_star)
-    while len(pick) > n:                       # keep t_star, drop the spread point nearest to it
+    while len(pick) > n:  # keep t_star, drop the spread point nearest to it
         pick.discard(min(pick - {t_star}, key=lambda x: abs(x - t_star)))
     return sorted(pick)
 
@@ -63,14 +73,38 @@ def stage_n2v(cell: str, table: dict, ts: list[int], gpu: str, log: Path) -> Non
         return
     train_ts = train_timepoints(sp.t, table["timepoints"])
     train_dir = T.stage_dir(cell, "n2v_train")
-    build_decon_staging_dir(sp.stores, train_dir, dataset_prefix=cell, timepoints=train_ts)
+    build_decon_staging_dir(
+        sp.stores, train_dir, dataset_prefix=cell, timepoints=train_ts
+    )
     train = [train_dir / f"{cell}_C0_T{t:03d}.tif" for t in train_ts]
-    cmd = [str(CAREAMICS_PY), "-m", "psf_tools.n2v_denoise", "--train", *map(str, train), "--targets",
-           *[str(T.stage_dir(cell) / n) for n in names], "--outs", *[str(out_dir / n) for n in names],
-           "--work", str(T.cell_dir(cell) / "n2v_work_C0"), "--gpu", "0"]
-    env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    cmd = [
+        str(CAREAMICS_PY),
+        "-m",
+        "psf_tools.n2v_denoise",
+        "--train",
+        *map(str, train),
+        "--targets",
+        *[str(T.stage_dir(cell) / n) for n in names],
+        "--outs",
+        *[str(out_dir / n) for n in names],
+        "--work",
+        str(T.cell_dir(cell) / "n2v_work_C0"),
+        "--gpu",
+        "0",
+    ]
+    env = {
+        **os.environ,
+        "CUDA_VISIBLE_DEVICES": gpu,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+    }
     with log.open("a") as fh:
-        rc = subprocess.call(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT, cwd=str(Path(__file__).resolve().parents[1]))
+        rc = subprocess.call(
+            cmd,
+            env=env,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            cwd=str(Path(__file__).resolve().parents[1]),
+        )
     if rc:
         raise RuntimeError(f"{cell}: N2V failed (exit {rc}); see {log}")
 
@@ -79,8 +113,25 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
     t0 = time.time()
     c = table[cid]
     sp = T.spec(cid)
-    ts = sorted({sp.t, *[t for t in range(sp.t - ts_around, sp.t + ts_around + 1) if t in c["timepoints"]]})
-    T.SPECS[cid] = T.CellSpec(sp.t, sp.cohort_id, sp.stores, sp.z_step_um, sp.reference, sp.channels, tuple(ts))
+    ts = sorted(
+        {
+            sp.t,
+            *[
+                t
+                for t in range(sp.t - ts_around, sp.t + ts_around + 1)
+                if t in c["timepoints"]
+            ],
+        }
+    )
+    T.SPECS[cid] = T.CellSpec(
+        sp.t,
+        sp.cohort_id,
+        sp.stores,
+        sp.z_step_um,
+        sp.reference,
+        sp.channels,
+        tuple(ts),
+    )
     T.cell_dir(cid).mkdir(parents=True, exist_ok=True)
     wait_for_live_lane()
     if not any(T.stage_dir(cid).glob("*.tif")):
@@ -94,44 +145,94 @@ def run_cell(cid: str, table: dict, ts_around: int, gpu: str) -> dict:
         return T.arm_table(T.load_psfs(), cid)[name]
 
     def missing(names):
-        return [a for a in names if not all(T.dsr_tif(cid, arm(a), ch, t).is_file() for ch in sp.channels for t in ts)]
+        return [
+            a
+            for a in names
+            if not all(
+                T.dsr_tif(cid, arm(a), ch, t).is_file()
+                for ch in sp.channels
+                for t in ts
+            )
+        ]
 
     def sweep(names):
         todo = missing(names)
         if todo:
-            rc = T.run_matlab(T.make_variants(cid, todo), T.cell_dir(cid) / "sweep_matlab.log", gpu)
+            rc = T.run_matlab(
+                T.make_variants(cid, todo), T.cell_dir(cid) / "sweep_matlab.log", gpu
+            )
             if rc:
                 raise RuntimeError(f"{cid}: MATLAB sweep exit {rc}")
 
-    sweep(CONTROLS)                                  # the two controls first: they decide how the combined arm is resampled
+    sweep(
+        CONTROLS
+    )  # the two controls first: they decide how the combined arm is resampled
     T.make_variants(cid, CONTROLS)
     gates = {a: T.gate(cid, a) for a in CONTROLS}
-    ok_arms = [a for a in CONTROLS if all(v["pearson_r"] >= GATE_R for v in gates[a].values())]
+    ok_arms = [
+        a for a in CONTROLS if all(v["pearson_r"] >= GATE_R for v in gates[a].values())
+    ]
     interp = {"prod": None, "prod_cubic": "cubic"}[ok_arms[0]] if ok_arms else None
-    T.SPECS[cid] = T.CellSpec(sp.t, sp.cohort_id, sp.stores, sp.z_step_um, sp.reference, sp.channels, sp.extra_ts, interp)
+    T.SPECS[cid] = T.CellSpec(
+        sp.t,
+        sp.cohort_id,
+        sp.stores,
+        sp.z_step_um,
+        sp.reference,
+        sp.channels,
+        sp.extra_ts,
+        interp,
+    )
     wait_for_live_lane()
     sweep(ARMS)
-    T.make_variants(cid, CONTROLS + ARMS)            # the variants file lists every arm (manifest / shape check read it)
+    T.make_variants(
+        cid, CONTROLS + ARMS
+    )  # the variants file lists every arm (manifest / shape check read it)
     ok_gate = bool(ok_arms)
     shapes = T.check_shapes(cid)
     ok_shape = all(v == "ok" for v in shapes.values())
     T.write_manifest(cid)
     g = gates[ok_arms[0] if ok_arms else "prod"]
-    res = dict(cid=cid, t=sp.t, ts=ts, z_step_um=sp.z_step_um, gate=g, gates={a: {c: v["pearson_r"] for c, v in gates[a].items()} for a in CONTROLS},
-               gate_ok=ok_gate, matched_control=ok_arms[0] if ok_arms else None, interp=interp or "linear (current default)",
-               shapes_ok=bool(ok_shape), combined=str(T.dsr_tif(cid, arm("n2v_synL_bgv2"), 0)), seconds=round(time.time() - t0))
+    res = dict(
+        cid=cid,
+        t=sp.t,
+        ts=ts,
+        z_step_um=sp.z_step_um,
+        gate=g,
+        gates={a: {c: v["pearson_r"] for c, v in gates[a].items()} for a in CONTROLS},
+        gate_ok=ok_gate,
+        matched_control=ok_arms[0] if ok_arms else None,
+        interp=interp or "linear (current default)",
+        shapes_ok=bool(ok_shape),
+        combined=str(T.dsr_tif(cid, arm("n2v_synL_bgv2"), 0)),
+        seconds=round(time.time() - t0),
+    )
     (T.cell_dir(cid) / "cohort_result.json").write_text(json.dumps(res, indent=1))
-    print(f"{cid}: gate {'ok (' + res['matched_control'] + ', ' + res['interp'] + ')' if ok_gate else 'FAILED'} (r {[round(v['pearson_r'], 6) for v in g.values()]}), shapes {'ok' if ok_shape else 'BAD'}, "
-          f"{res['seconds']} s", flush=True)
+    print(
+        f"{cid}: gate {'ok (' + res['matched_control'] + ', ' + res['interp'] + ')' if ok_gate else 'FAILED'} (r {[round(v['pearson_r'], 6) for v in g.values()]}), shapes {'ok' if ok_shape else 'BAD'}, "
+        f"{res['seconds']} s",
+        flush=True,
+    )
     return res
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("cmd", choices=["run"])
-    ap.add_argument("--cohort", type=Path, default=Path(os.environ.get("OPYM_SEG_ROOT", "")) / "dv2_cohort" / "cells.json")
+    ap.add_argument(
+        "--cohort",
+        type=Path,
+        default=Path(os.environ.get("OPYM_SEG_ROOT", "")) / "dv2_cohort" / "cells.json",
+    )
     ap.add_argument("--cells", required=True, help="comma-separated cohort ids")
-    ap.add_argument("--ts-around", type=int, default=0, help="also process this many timepoints either side of T*")
+    ap.add_argument(
+        "--ts-around",
+        type=int,
+        default=0,
+        help="also process this many timepoints either side of T*",
+    )
     ap.add_argument("--gpu", default="1")
     a = ap.parse_args(argv)
     table = json.loads(a.cohort.read_text())
@@ -143,7 +244,11 @@ def main(argv=None) -> int:
         except Exception as e:  # noqa: BLE001 - one bad cell must not stop the rest
             print(f"{cid}: ERROR {type(e).__name__}: {e}", flush=True)
             results.append(dict(cid=cid, error=f"{type(e).__name__}: {e}"))
-    bad = [r["cid"] for r in results if "error" in r or not (r.get("gate_ok") and r.get("shapes_ok"))]
+    bad = [
+        r["cid"]
+        for r in results
+        if "error" in r or not (r.get("gate_ok") and r.get("shapes_ok"))
+    ]
     print(f"done: {len(results) - len(bad)} ok, {len(bad)} not ok {bad}")
     return 1 if bad else 0
 

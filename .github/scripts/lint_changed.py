@@ -22,6 +22,7 @@ followed by that file's HEAD findings of the code as `file:line code` (those on 
 first), and `file: not formatted`.
 Exit status: 0 clean or nothing to do, 1 new findings or unformatted files, 2 ruff or git error.
 """
+
 import argparse
 import json
 import os
@@ -50,8 +51,13 @@ class ToolError(Exception):
 def git(args, cwd, stdin=None):
     """stdout of a git command, or None when it fails or cannot run."""
     try:
-        p = subprocess.run(["git", "--literal-pathspecs", *args], cwd=cwd, input=stdin,
-                           capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run(
+            ["git", "--literal-pathspecs", *args],
+            cwd=cwd,
+            input=stdin,
+            capture_output=True,
+            timeout=TIMEOUT,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.stdout if p.returncode == 0 else None
@@ -111,9 +117,14 @@ def changed_files(top, base, head=None, untracked=False):
         for name in raw.decode("utf-8", "replace").split("\0"):
             if name:
                 found[name] = None
-    return sorted((Change(p, o) for p, o in found.items()
-                   if p.endswith(PY_SUFFIXES) and p != MARKER and (top / p).is_file()),
-                  key=lambda c: c.path)
+    return sorted(
+        (
+            Change(p, o)
+            for p, o in found.items()
+            if p.endswith(PY_SUFFIXES) and p != MARKER and (top / p).is_file()
+        ),
+        key=lambda c: c.path,
+    )
 
 
 def added_lines(top, base, head, change):
@@ -122,7 +133,9 @@ def added_lines(top, base, head, change):
         return None
     rev = [base] if head is None else [base, head]
     paths = [change.old] if change.old == change.path else [change.old, change.path]
-    out = git(["diff", "-U0", "--no-color", "--no-ext-diff", "-M", *rev, "--", *paths], top)
+    out = git(
+        ["diff", "-U0", "--no-color", "--no-ext-diff", "-M", *rev, "--", *paths], top
+    )
     if out is None:
         raise ToolError(f"cannot diff {change.path} against {base}")
     lines = set()
@@ -143,14 +156,17 @@ def ruff_call(ruff, top, sub, flags, files, isolated, stdin=None, ok=(0, 1)):
     """Run `ruff <sub> <flags> [--isolated] <files>`; ToolError on a failure or exit not in ok."""
     args = [sub, *flags, *(["--isolated"] if isolated else []), *files]
     try:
-        p = subprocess.run([*ruff, *args], cwd=top, input=stdin, capture_output=True,
-                           timeout=TIMEOUT)
+        p = subprocess.run(
+            [*ruff, *args], cwd=top, input=stdin, capture_output=True, timeout=TIMEOUT
+        )
     except subprocess.TimeoutExpired:
         raise ToolError(f"ruff timed out after {TIMEOUT}s")
     except OSError as e:
         raise ToolError(f"cannot run ruff: {bounded(str(e))}")
     if p.returncode not in ok:
-        msg = bounded(p.stderr.decode("utf-8", "replace") or p.stdout.decode("utf-8", "replace"))
+        msg = bounded(
+            p.stderr.decode("utf-8", "replace") or p.stdout.decode("utf-8", "replace")
+        )
         raise ToolError(f"ruff {sub} failed (exit {p.returncode}): {msg}")
     return p
 
@@ -167,8 +183,13 @@ def parse_findings(p, top):
             name = item["filename"]
             if os.path.isabs(name):
                 name = os.path.relpath(os.path.realpath(name), real_top)
-            out.append((os.path.normpath(name).replace(os.sep, "/"),
-                        int(item["location"]["row"]), item.get("code") or "syntax-error"))
+            out.append(
+                (
+                    os.path.normpath(name).replace(os.sep, "/"),
+                    int(item["location"]["row"]),
+                    item.get("code") or "syntax-error",
+                )
+            )
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ToolError("ruff check printed JSON that could not be parsed")
     if p.returncode == 1 and not out:
@@ -181,8 +202,14 @@ def findings(ruff, top, files, isolated):
     """Every ruff finding in files as (repo-relative path, start row, code)."""
     if not files:
         return []
-    p = ruff_call(ruff, top, "check", ["--output-format", "json", "--no-fix", "--force-exclude"],
-                  files, isolated)
+    p = ruff_call(
+        ruff,
+        top,
+        "check",
+        ["--output-format", "json", "--no-fix", "--force-exclude"],
+        files,
+        isolated,
+    )
     return parse_findings(p, top)
 
 
@@ -200,9 +227,22 @@ def base_counts(ruff, top, base, changes, isolated):
         blob = git(["show", f"{base}:{c.old}"], top)
         if blob is None:
             raise ToolError(f"cannot read {c.old} at {base}")
-        p = ruff_call(ruff, top, "check", ["--output-format", "json", "--no-fix",
-                                           "--force-exclude", "--stdin-filename", c.path],
-                      ["-"], isolated, stdin=blob)
+        p = ruff_call(
+            ruff,
+            top,
+            "check",
+            [
+                "--output-format",
+                "json",
+                "--no-fix",
+                "--force-exclude",
+                "--stdin-filename",
+                c.path,
+            ],
+            ["-"],
+            isolated,
+            stdin=blob,
+        )
         counts[c.path] = Counter(code for _, _, code in parse_findings(p, top))
     return counts
 
@@ -215,8 +255,11 @@ def on_added(added, path, row):
 def regressions(found, base):
     """Sorted (path, code, base count, head count) for every pair whose count went up."""
     head = Counter((p, code) for p, _, code in found)
-    return sorted((p, code, base.get(p, Counter())[code], n)
-                  for (p, code), n in head.items() if n > base.get(p, Counter())[code])
+    return sorted(
+        (p, code, base.get(p, Counter())[code], n)
+        for (p, code), n in head.items()
+        if n > base.get(p, Counter())[code]
+    )
 
 
 def report(found, base, added):
@@ -229,8 +272,9 @@ def report(found, base, added):
     for path, code, before, after in regressions(found, base):
         new += after - before
         rows = sorted(row for p, row, c in found if (p, c) == (path, code))
-        rows = ([r for r in rows if on_added(added, path, r)]
-                + [r for r in rows if not on_added(added, path, r)])
+        rows = [r for r in rows if on_added(added, path, r)] + [
+            r for r in rows if not on_added(added, path, r)
+        ]
         lines.append(f"{path}: {code} {before}->{after}")
         lines.extend(f"{path}:{row} {code}" for row in rows)
     return lines, new
@@ -238,8 +282,16 @@ def report(found, base, added):
 
 def format_clean(ruff, top, path, content, isolated):
     """True when ruff format would leave this content (for this path's config) unchanged."""
-    p = ruff_call(ruff, top, "format", ["--check", "--force-exclude", "--stdin-filename", path],
-                  ["-"], isolated, stdin=content, ok=(0, 1, 2))
+    p = ruff_call(
+        ruff,
+        top,
+        "format",
+        ["--check", "--force-exclude", "--stdin-filename", path],
+        ["-"],
+        isolated,
+        stdin=content,
+        ok=(0, 1, 2),
+    )
     return p.returncode == 0
 
 
@@ -279,11 +331,16 @@ def check(top, rev, ruff):
     before = base_counts(ruff, top, base, changes, isolated)
     lines, new = report(found, before, added_map(top, base, "HEAD", changes))
     eligible, skipped = format_eligible(ruff, top, base, changes, isolated)
-    bad = [p for p in eligible
-           if not format_clean(ruff, top, p, (top / p).read_bytes(), isolated)]
-    print(f"lint_changed: checked {plural(len(files), 'file')}, {plural(new, 'new finding')}, "
-          f"{len(bad)} not formatted; ignored {plural(len(found) - new, 'old finding')}, "
-          f"skipped {plural(skipped, 'file')} unformatted at base")
+    bad = [
+        p
+        for p in eligible
+        if not format_clean(ruff, top, p, (top / p).read_bytes(), isolated)
+    ]
+    print(
+        f"lint_changed: checked {plural(len(files), 'file')}, {plural(new, 'new finding')}, "
+        f"{len(bad)} not formatted; ignored {plural(len(found) - new, 'old finding')}, "
+        f"skipped {plural(skipped, 'file')} unformatted at base"
+    )
     print_bounded(lines + [f"{p}: not formatted" for p in bad])
     return 1 if new or bad else 0
 
@@ -298,8 +355,11 @@ def main(argv=None):
         print("lint_changed: not a git repository")
         return 2
     try:
-        return check(Path(top_raw.decode("utf-8", "replace").strip()), args.base,
-                     shlex.split(args.ruff))
+        return check(
+            Path(top_raw.decode("utf-8", "replace").strip()),
+            args.base,
+            shlex.split(args.ruff),
+        )
     except ToolError as e:
         print(f"lint_changed: {e}")
         return 2
