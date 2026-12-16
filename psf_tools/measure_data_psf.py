@@ -21,19 +21,26 @@ from opym.store import XY_PIXEL_SIZE_UM
 
 
 def gaussian_1d(x, a, x0, sigma, offset):
-    return a * np.exp(-(x - x0)**2 / (2 * sigma**2)) + offset
+    return a * np.exp(-((x - x0) ** 2) / (2 * sigma**2)) + offset
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--img", type=Path, required=True, help="cropped skewed TIFF, (z, y, x)")
-    ap.add_argument("--z-step-um", type=float, required=True, help="scan step of the data, microns")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--img", type=Path, required=True, help="cropped skewed TIFF, (z, y, x)"
+    )
+    ap.add_argument(
+        "--z-step-um", type=float, required=True, help="scan step of the data, microns"
+    )
     args = ap.parse_args(argv)
 
     # Load the raw cropped image
     img_path = args.img
     img = tifffile.imread(img_path)
-    if img.ndim > 3: img = img[0]
+    if img.ndim > 3:
+        img = img[0]
 
     print("Image shape:", img.shape)
     Z_dim, Y_dim, X_dim = img.shape
@@ -58,19 +65,41 @@ def main(argv=None):
             # Extract 1D profiles (in pixel space)
             # Note: In skewed space, Z profile is slanted, so its width is wider.
             pad = 7
-            if z < pad or z > Z_dim-pad or y < pad or y > Y_dim-pad or x < pad or x > X_dim-pad:
+            if (
+                z < pad
+                or z > Z_dim - pad
+                or y < pad
+                or y > Y_dim - pad
+                or x < pad
+                or x > X_dim - pad
+            ):
                 continue
-            
-            z_prof = img[z-pad:z+pad+1, y, x]
-            y_prof = img[z, y-pad:y+pad+1, x]
-            x_prof = img[z, y, x-pad:x+pad+1]
-        
-            pz, _ = curve_fit(gaussian_1d, np.arange(len(z_prof)), z_prof, p0=[np.max(z_prof)-np.min(z_prof), pad, 2.0, np.min(z_prof)])
-            py, _ = curve_fit(gaussian_1d, np.arange(len(y_prof)), y_prof, p0=[np.max(y_prof)-np.min(y_prof), pad, 2.0, np.min(y_prof)])
-            px, _ = curve_fit(gaussian_1d, np.arange(len(x_prof)), x_prof, p0=[np.max(x_prof)-np.min(x_prof), pad, 2.0, np.min(x_prof)])
-        
+
+            z_prof = img[z - pad : z + pad + 1, y, x]
+            y_prof = img[z, y - pad : y + pad + 1, x]
+            x_prof = img[z, y, x - pad : x + pad + 1]
+
+            pz, _ = curve_fit(
+                gaussian_1d,
+                np.arange(len(z_prof)),
+                z_prof,
+                p0=[np.max(z_prof) - np.min(z_prof), pad, 2.0, np.min(z_prof)],
+            )
+            py, _ = curve_fit(
+                gaussian_1d,
+                np.arange(len(y_prof)),
+                y_prof,
+                p0=[np.max(y_prof) - np.min(y_prof), pad, 2.0, np.min(y_prof)],
+            )
+            px, _ = curve_fit(
+                gaussian_1d,
+                np.arange(len(x_prof)),
+                x_prof,
+                p0=[np.max(x_prof) - np.min(x_prof), pad, 2.0, np.min(x_prof)],
+            )
+
             sz, sy, sx = abs(pz[2]), abs(py[2]), abs(px[2])
-            if sz < 10 and sy < 10 and sx < 10: # Reasonable
+            if sz < 10 and sy < 10 and sx < 10:  # Reasonable
                 sigmas_z.append(sz)
                 sigmas_y.append(sy)
                 sigmas_x.append(sx)
@@ -87,14 +116,18 @@ def main(argv=None):
         phys_z = med_sz * args.z_step_um
         phys_y = med_sy * XY_PIXEL_SIZE_UM
         phys_x = med_sx * XY_PIXEL_SIZE_UM
-    
+
         # Correct Z for skew (divide by cos(30) if we measured straight down the slanted volume)
         # Z_true = Z_apparent * cos(30)
         theta = np.radians(30)
         true_z = phys_z * np.cos(theta)
-    
-        print(f"Physical Unskewed Sigmas (microns): Z={true_z:.2f}, Y={phys_y:.2f}, X={phys_x:.2f}")
-        print(f"Physical Unskewed FWHM (microns): Z={true_z*2.355:.2f}, Y={phys_y*2.355:.2f}, X={phys_x*2.355:.2f}")
+
+        print(
+            f"Physical Unskewed Sigmas (microns): Z={true_z:.2f}, Y={phys_y:.2f}, X={phys_x:.2f}"
+        )
+        print(
+            f"Physical Unskewed FWHM (microns): Z={true_z * 2.355:.2f}, Y={phys_y * 2.355:.2f}, X={phys_x * 2.355:.2f}"
+        )
     else:
         print("Could not measure spots.")
 

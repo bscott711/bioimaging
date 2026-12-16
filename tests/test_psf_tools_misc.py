@@ -22,7 +22,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def test_retrieve_pupil_phase_warns_deprecated():
     from psf_tools.phase_retrieve_psf import PSFModelParams, retrieve_pupil_phase
 
-    params = PSFModelParams(na=1.35, wavelength_um=0.52, refractive_index=1.518, xy_pixel_size_um=0.136, dz_um=0.1)
+    params = PSFModelParams(
+        na=1.35,
+        wavelength_um=0.52,
+        refractive_index=1.518,
+        xy_pixel_size_um=0.136,
+        dz_um=0.1,
+    )
     psf = np.random.default_rng(0).random((5, 16, 16)) + 0.1
     with pytest.warns(DeprecationWarning, match="deprecated"):
         retrieve_pupil_phase(psf, params, n_iterations=1)
@@ -60,7 +66,7 @@ def test_dz_psf_falls_back_to_the_typed_value_when_unreadable(tmp_path):
 
     assert resolve_dz_psf(0.1, None) == 0.1
     assert resolve_dz_psf(0.1, tmp_path / "no_settings_here" / "stack.ome.tif") == 0.1
-    assert resolve_dz_psf(0.1, _acq_with_step(tmp_path / "nostep", None) ) == 0.1
+    assert resolve_dz_psf(0.1, _acq_with_step(tmp_path / "nostep", None)) == 0.1
 
 
 # ---- PSF-08: sweep admission ----------------------------------------------------------
@@ -104,7 +110,13 @@ def test_submit_admitted_respects_the_inflight_cap(tmp_path, monkeypatch):
     (q / "b.json").write_text("{}")
     done = threading.Event()
     out = []
-    threading.Thread(target=lambda: (out.append(sc.submit_admitted(lambda: "ok", poll_s=0.01)), done.set()), daemon=True).start()
+    threading.Thread(
+        target=lambda: (
+            out.append(sc.submit_admitted(lambda: "ok", poll_s=0.01)),
+            done.set(),
+        ),
+        daemon=True,
+    ).start()
     time.sleep(0.15)
     assert not done.is_set()
     (q / "a.json").unlink()
@@ -139,8 +151,12 @@ def test_sweeps_have_no_default_psf(module, flags):
 
 
 def test_decon_iteration_sweep_has_no_stale_psf_or_jobs_dir():
-    src = Path(importlib.import_module("psf_tools.decon_iteration_sweep").__file__).read_text()
-    assert "20260622_averaged_psf" not in src and 'Path.home() / "petakit_jobs"' not in src
+    src = Path(
+        importlib.import_module("psf_tools.decon_iteration_sweep").__file__
+    ).read_text()
+    assert (
+        "20260622_averaged_psf" not in src and 'Path.home() / "petakit_jobs"' not in src
+    )
 
 
 def test_decon_psf_comparison_watches_the_real_jobs_dir(tmp_path, monkeypatch):
@@ -152,7 +168,9 @@ def test_decon_psf_comparison_watches_the_real_jobs_dir(tmp_path, monkeypatch):
     (tmp_path / "completed").mkdir()
     ticket = SimpleNamespace(name="t1.json")
     (tmp_path / "completed" / "t1.json").touch()
-    assert D._wait_for_tickets([(ticket, "x")], "Decon") is True  # found in <jobs>/completed, not ~/petakit_jobs
+    assert (
+        D._wait_for_tickets([(ticket, "x")], "Decon") is True
+    )  # found in <jobs>/completed, not ~/petakit_jobs
 
 
 # ---- PSF-09 ---------------------------------------------------------------------------
@@ -180,7 +198,9 @@ def test_channel_model_488_keeps_the_fit_wavelength_and_561_rescales():
 
     base = OPMPSFModel(wavelength_um=0.5205, zern={4: 0.3, 11: 0.2})
     m488 = channel_model(base, 0.5205, "488")
-    assert m488.wavelength_um == 0.5205 and m488.zern == base.zern  # PSF-11: no reset to 0.517, no rescale needed
+    assert (
+        m488.wavelength_um == 0.5205 and m488.zern == base.zern
+    )  # PSF-11: no reset to 0.517, no rescale needed
     m561 = channel_model(base, 0.5205, "561")
     assert m561.wavelength_um == EM_561
     assert m561.zern[4] == pytest.approx(0.3 * 0.5205 / EM_561)
@@ -192,16 +212,36 @@ def test_make_synthetic_psfs_writes_the_index_where_told(tmp_path, monkeypatch):
     # Stub the heavy parts; only the index location matters here.
     monkeypatch.setattr(M, "to_model", lambda x, m: m)
     monkeypatch.setattr(M, "raw_psf", lambda m, shape: np.ones(shape))
-    monkeypatch.setattr(M, "save_psf", lambda path, psf, m, meta: Path(path).write_bytes(b""))
+    monkeypatch.setattr(
+        M, "save_psf", lambda path, psf, m, meta: Path(path).write_bytes(b"")
+    )
     fit = tmp_path / "fit.json"
-    fit.write_text(json.dumps({"wavelength_um": 0.52, "dz": 0.1,
-                               "results": [{"x": [0.0], "flip_u": False, "flip_k": False, "log_rms": 0.1}]}))
+    fit.write_text(
+        json.dumps(
+            {
+                "wavelength_um": 0.52,
+                "dz": 0.1,
+                "results": [
+                    {"x": [0.0], "flip_u": False, "flip_k": False, "log_rms": 0.1}
+                ],
+            }
+        )
+    )
     out_dir = tmp_path / "ws" / "a" / "psfs"
     explicit = tmp_path / "elsewhere" / "idx.json"
-    assert M.main(["--fit", str(fit), "--out-dir", str(out_dir), "--psfs-json", str(explicit)]) == 0
-    assert set(json.loads(explicit.read_text())) == {f"{k}_{c}" for k in ("syn", "synL", "synL_sa0") for c in ("488", "561")}
+    assert (
+        M.main(
+            ["--fit", str(fit), "--out-dir", str(out_dir), "--psfs-json", str(explicit)]
+        )
+        == 0
+    )
+    assert set(json.loads(explicit.read_text())) == {
+        f"{k}_{c}" for k in ("syn", "synL", "synL_sa0") for c in ("488", "561")
+    }
     assert not (tmp_path / "ws" / "psfs.json").exists()
-    assert M.main(["--fit", str(fit), "--out-dir", str(out_dir)]) == 0  # default: unchanged workspace layout
+    assert (
+        M.main(["--fit", str(fit), "--out-dir", str(out_dir)]) == 0
+    )  # default: unchanged workspace layout
     assert (tmp_path / "ws" / "psfs.json").is_file()
 
 
@@ -214,8 +254,12 @@ def test_has_all_staged_needs_every_channel_and_timepoint(tmp_path):
     for t in (3, 4, 5):
         (tmp_path / f"cellA_C0_T{t:03d}.tif").touch()
     assert has_all_staged(tmp_path, "cellA", (0,), [3, 4, 5])
-    assert any(tmp_path.glob("*.tif"))  # the old `any(*.tif)` test said "staged" for the next line's case too
-    assert not has_all_staged(tmp_path, "cellA", (0,), [2, 3, 4, 5])  # a larger --ts-around no longer skips staging
+    assert any(
+        tmp_path.glob("*.tif")
+    )  # the old `any(*.tif)` test said "staged" for the next line's case too
+    assert not has_all_staged(
+        tmp_path, "cellA", (0,), [2, 3, 4, 5]
+    )  # a larger --ts-around no longer skips staging
     assert not has_all_staged(tmp_path, "cellA", (0, 1), [3])
     assert not has_all_staged(tmp_path / "missing", "cellA", (0,), [3])
 
@@ -233,9 +277,13 @@ def test_cohort_cli_fails_early_without_a_cohort(monkeypatch, capsys):
 # ---- PSF-13/15 ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("module", ["psf_tools.measure_psf", "psf_tools.measure_data_psf"])
+@pytest.mark.parametrize(
+    "module", ["psf_tools.measure_psf", "psf_tools.measure_data_psf"]
+)
 def test_measure_scripts_do_nothing_on_import_and_take_arguments(module):
-    mod = importlib.import_module(module)  # used to read /mmfs files and print at import
+    mod = importlib.import_module(
+        module
+    )  # used to read /mmfs files and print at import
     assert callable(mod.main)
     with pytest.raises(SystemExit):
         mod.main([])  # required arguments
@@ -245,7 +293,13 @@ def test_measure_psf_runs_on_a_synthetic_psf(tmp_path, capsys):
     from psf_tools.measure_psf import main
 
     z, y, x = np.indices((21, 21, 21))
-    psf = np.exp(-((z - 10) ** 2 / (2 * 2.0**2) + (y - 10) ** 2 / (2 * 1.5**2) + (x - 10) ** 2 / (2 * 1.5**2)))
+    psf = np.exp(
+        -(
+            (z - 10) ** 2 / (2 * 2.0**2)
+            + (y - 10) ** 2 / (2 * 1.5**2)
+            + (x - 10) ** 2 / (2 * 1.5**2)
+        )
+    )
     p = tmp_path / "psf.tif"
     tifffile.imwrite(p, psf.astype(np.float32))
     main(["--psf", str(p), "--dz-um", "0.1"])

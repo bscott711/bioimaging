@@ -16,7 +16,11 @@ import warnings
 
 
 @magic_factory(call_button="Load OME-TIFF")
-def load_lazy_ome_tiff(file_path: Path = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260209-YGBeads_PDMS_PSFmeasurement/1_60Ratio/0p1micron/0p1micron_MMStack_Pos0.ome.tif")) -> napari.types.LayerDataTuple:
+def load_lazy_ome_tiff(
+    file_path: Path = Path(
+        "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/20260209-YGBeads_PDMS_PSFmeasurement/1_60Ratio/0p1micron/0p1micron_MMStack_Pos0.ome.tif"
+    ),
+) -> napari.types.LayerDataTuple:
     """Open an OME-TIFF as a lazy Dask array."""
     if file_path.is_dir():
         raise IsADirectoryError("Please select a specific TIFF file, not a directory.")
@@ -24,7 +28,11 @@ def load_lazy_ome_tiff(file_path: Path = Path("/mmfs2/scratch/SDSMT.LOCAL/bscott
     store = tifffile.imread(file_path, aszarr=True)
     z = zarr.open(store, mode="r")
     lazy_data = da.from_zarr(z)
-    return (lazy_data, {"name": file_path.name, "metadata": {"path": str(file_path)}}, "image")
+    return (
+        lazy_data,
+        {"name": file_path.name, "metadata": {"path": str(file_path)}},
+        "image",
+    )
 
 
 @magic_factory(
@@ -63,11 +71,13 @@ def detect_beads(
     if data.ndim == 4:
         # Assuming (Z, C, Y, X) based on shape (200, 2, 2400, 2400)
         # User specified there are two channels.
-        if data.shape[1] < data.shape[0]: # index 1 is likely channel
+        if data.shape[1] < data.shape[0]:  # index 1 is likely channel
             process_data = data[:, channel, :, :]
             idx = (slice(None), channel, slice(None), slice(None))
-            print(f"Data has 4 dims (assumed Z,C,Y,X). Extracted channel {channel}. Shape is now {process_data.shape}.")
-        else: # maybe T, Z, Y, X
+            print(
+                f"Data has 4 dims (assumed Z,C,Y,X). Extracted channel {channel}. Shape is now {process_data.shape}."
+            )
+        else:  # maybe T, Z, Y, X
             process_data = data[0, :, :, :]
             idx = (0, slice(None), slice(None), slice(None))
             print(f"Data has 4 dims. Extracted T=0. Shape is now {process_data.shape}.")
@@ -134,14 +144,14 @@ def detect_beads(
         # Z, C, Y, X
         full_coords = np.zeros((coords.shape[0], data.ndim))
         full_coords[:, 0] = coords[:, 0]  # Z
-        full_coords[:, 1] = channel       # C
+        full_coords[:, 1] = channel  # C
         full_coords[:, 2] = coords[:, 1]  # Y
         full_coords[:, 3] = coords[:, 2]  # X
         coords = full_coords
     elif data.ndim == 4:
         # T, Z, Y, X
         full_coords = np.zeros((coords.shape[0], data.ndim))
-        full_coords[:, 0] = 0             # T
+        full_coords[:, 0] = 0  # T
         full_coords[:, 1] = coords[:, 0]  # Z
         full_coords[:, 2] = coords[:, 1]  # Y
         full_coords[:, 3] = coords[:, 2]  # X
@@ -164,12 +174,14 @@ def detect_beads(
             size=5,
             face_color="transparent",
             border_color="red",
-            ndim=data.ndim
+            ndim=data.ndim,
         )
 
 
 @magic_factory(call_button="Save Points")
-def save_points(points_layer: "napari.layers.Points", save_path: Path = Path("./bead_coords.csv")):
+def save_points(
+    points_layer: "napari.layers.Points", save_path: Path = Path("./bead_coords.csv")
+):
     """Save the current points layer coordinates to a CSV file."""
     if points_layer is not None and len(points_layer.data) > 0:
         np.savetxt(save_path, points_layer.data, delimiter=",")
@@ -177,8 +189,11 @@ def save_points(points_layer: "napari.layers.Points", save_path: Path = Path("./
     else:
         print("No points to save.")
 
+
 @magic_factory(call_button="Load Points")
-def load_points(viewer: "napari.viewer.Viewer", load_path: Path = Path("./bead_coords.csv")):
+def load_points(
+    viewer: "napari.viewer.Viewer", load_path: Path = Path("./bead_coords.csv")
+):
     """Load points coordinates from a CSV file into the Beads layer."""
     if load_path.exists():
         coords = np.loadtxt(load_path, delimiter=",")
@@ -194,7 +209,7 @@ def load_points(viewer: "napari.viewer.Viewer", load_path: Path = Path("./bead_c
                 size=5,
                 face_color="transparent",
                 border_color="red",
-                ndim=coords.shape[1]
+                ndim=coords.shape[1],
             )
         print(f"Loaded {len(coords)} points from {load_path.absolute()}")
     else:
@@ -207,6 +222,7 @@ def load_points(viewer: "napari.viewer.Viewer", load_path: Path = Path("./bead_c
 # they can be exercised directly from tests and from other scripts (e.g. a
 # future phase-retrieval PSF fitter) without spinning up a viewer.
 # ---------------------------------------------------------------------------
+
 
 def _fourier_shift_3d(volume, shift_vec):
     """Exact sub-pixel shift of a 3D volume via the Fourier shift theorem."""
@@ -247,7 +263,9 @@ def _mean_shift_center(crop_sub, n_iter=10, window_radius=5.0):
         z0_new = (z_grid * windowed).sum() / weight
         y0_new = (y_grid * windowed).sum() / weight
         x0_new = (x_grid * windowed).sum() / weight
-        residual_px = float(np.sqrt((z0_new - z0) ** 2 + (y0_new - y0) ** 2 + (x0_new - x0) ** 2))
+        residual_px = float(
+            np.sqrt((z0_new - z0) ** 2 + (y0_new - y0) ** 2 + (x0_new - x0) ** 2)
+        )
         z0, y0, x0 = z0_new, y0_new, x0_new
 
     return z0, y0, x0, weight, residual_px
@@ -301,8 +319,12 @@ def _soft_ellipsoid_mask(shape, center, cov_matrix, inner_sigma=3.0, outer_sigma
     dy = y_grid - y0
     dx = x_grid - x0
     mahal_sq = (
-        inv_cov[0, 0] * dz**2 + inv_cov[1, 1] * dy**2 + inv_cov[2, 2] * dx**2
-        + 2 * inv_cov[0, 1] * dz * dy + 2 * inv_cov[0, 2] * dz * dx + 2 * inv_cov[1, 2] * dy * dx
+        inv_cov[0, 0] * dz**2
+        + inv_cov[1, 1] * dy**2
+        + inv_cov[2, 2] * dx**2
+        + 2 * inv_cov[0, 1] * dz * dy
+        + 2 * inv_cov[0, 2] * dz * dx
+        + 2 * inv_cov[1, 2] * dy * dx
     )
     mahal = np.sqrt(np.clip(mahal_sq, 0, None))
     return np.clip((outer_sigma - mahal) / (outer_sigma - inner_sigma), 0, 1)
@@ -323,9 +345,14 @@ def _extract_crop(data, pt, radius_z, radius_xy):
         z_min, z_max = z - radius_z, z + radius_z + 1
         y_min, y_max = y - radius_xy, y + radius_xy + 1
         x_min, x_max = x - radius_xy, x + radius_xy + 1
-        if (z_min < 0 or z_max > shape[0] or
-                y_min < 0 or y_max > shape[2] or
-                x_min < 0 or x_max > shape[3]):
+        if (
+            z_min < 0
+            or z_max > shape[0]
+            or y_min < 0
+            or y_max > shape[2]
+            or x_min < 0
+            or x_max > shape[3]
+        ):
             return None
         return data[(slice(z_min, z_max), c, slice(y_min, y_max), slice(x_min, x_max))]
 
@@ -335,11 +362,18 @@ def _extract_crop(data, pt, radius_z, radius_xy):
     z_min, z_max = z - radius_z, z + radius_z + 1
     y_min, y_max = y - radius_xy, y + radius_xy + 1
     x_min, x_max = x - radius_xy, x + radius_xy + 1
-    if (z_min < 0 or z_max > shape[-3] or
-            y_min < 0 or y_max > shape[-2] or
-            x_min < 0 or x_max > shape[-1]):
+    if (
+        z_min < 0
+        or z_max > shape[-3]
+        or y_min < 0
+        or y_max > shape[-2]
+        or x_min < 0
+        or x_max > shape[-1]
+    ):
         return None
-    return data[idx_tuple + (slice(z_min, z_max), slice(y_min, y_max), slice(x_min, x_max))]
+    return data[
+        idx_tuple + (slice(z_min, z_max), slice(y_min, y_max), slice(x_min, x_max))
+    ]
 
 
 def _isolation_score(points, i, radius_z, radius_xy):
@@ -371,7 +405,9 @@ def _snr_score(crop_sub, soft_mask):
     signal_region = soft_mask > 0.5
     background_region = soft_mask < 0.05
     peak = float(crop_sub[signal_region].max()) if signal_region.any() else 0.0
-    bg_std = float(crop_sub[background_region].std()) if background_region.any() else 0.0
+    bg_std = (
+        float(crop_sub[background_region].std()) if background_region.any() else 0.0
+    )
     if bg_std <= 0:
         return np.inf if peak > 0 else 0.0
     return peak / bg_std
@@ -413,7 +449,9 @@ def score_bead_crops(data, points, radius_z, radius_xy, normalize=True):
     for i, pt in enumerate(points):
         crop = _extract_crop(data, pt, radius_z, radius_xy)
         if crop is None:
-            print(f"Point {i} at {np.round(pt).astype(int)} is too close to edge, skipping.")
+            print(
+                f"Point {i} at {np.round(pt).astype(int)} is too close to edge, skipping."
+            )
             continue
 
         crop_float = crop.astype(float)
@@ -443,17 +481,19 @@ def score_bead_crops(data, points, radius_z, radius_xy, normalize=True):
                 print(f"Point {i} has 0 energy, skipping.")
                 continue
 
-        scores.append({
-            "index": i,
-            "point": np.round(pt).astype(int),
-            "final_crop": final_crop,
-            "isolation": _isolation_score(points, i, radius_z, radius_xy),
-            "snr": _snr_score(crop_sub, soft_mask),
-            "mirror_symmetry": _mirror_symmetry_score(final_crop),
-            "meanshift_residual_px": residual_px,
-            "energy": energy,
-            "accepted": True,
-        })
+        scores.append(
+            {
+                "index": i,
+                "point": np.round(pt).astype(int),
+                "final_crop": final_crop,
+                "isolation": _isolation_score(points, i, radius_z, radius_xy),
+                "snr": _snr_score(crop_sub, soft_mask),
+                "mirror_symmetry": _mirror_symmetry_score(final_crop),
+                "meanshift_residual_px": residual_px,
+                "energy": energy,
+                "accepted": True,
+            }
+        )
 
     return scores
 
@@ -516,17 +556,36 @@ def export_bead_scores_csv(scores, csv_path):
     checked against a prior manually-curated coordinate CSV."""
     with open(csv_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow([
-            "index", "z", "y", "x", "isolation", "snr", "mirror_symmetry",
-            "meanshift_residual_px", "energy", "accepted",
-        ])
+        writer.writerow(
+            [
+                "index",
+                "z",
+                "y",
+                "x",
+                "isolation",
+                "snr",
+                "mirror_symmetry",
+                "meanshift_residual_px",
+                "energy",
+                "accepted",
+            ]
+        )
         for s in scores:
             z, y, x = s["point"][-3:]
-            writer.writerow([
-                s["index"], z, y, x, s["isolation"], s["snr"],
-                s["mirror_symmetry"], s["meanshift_residual_px"], s["energy"],
-                s["accepted"],
-            ])
+            writer.writerow(
+                [
+                    s["index"],
+                    z,
+                    y,
+                    x,
+                    s["isolation"],
+                    s["snr"],
+                    s["mirror_symmetry"],
+                    s["meanshift_residual_px"],
+                    s["energy"],
+                    s["accepted"],
+                ]
+            )
 
 
 def resolve_dz_psf(requested: float, source_path) -> float:
@@ -623,7 +682,9 @@ def extract_average_psf(
         print("Image must be at least 3D (Z, Y, X).")
         return
 
-    dz_psf = resolve_dz_psf(dz_psf, (getattr(image_layer, "metadata", None) or {}).get("path"))
+    dz_psf = resolve_dz_psf(
+        dz_psf, (getattr(image_layer, "metadata", None) or {}).get("path")
+    )
 
     scores = score_bead_crops(data, points, radius_z, radius_xy, normalize=normalize)
     if not scores:
@@ -645,21 +706,30 @@ def extract_average_psf(
     accepted_crops = [s["final_crop"] for s in scores if s["accepted"]]
     print(f"Accepted {len(accepted_crops)}/{len(scores)} beads.")
     if not accepted_crops:
-        print("No beads passed quality gates. Loosen thresholds or disable auto_reject.")
+        print(
+            "No beads passed quality gates. Loosen thresholds or disable auto_reject."
+        )
         return
 
     if bootstrap_reregister_beads:
-        accepted_crops = bootstrap_reregister(accepted_crops, upsample_factor=bootstrap_upsample_factor)
+        accepted_crops = bootstrap_reregister(
+            accepted_crops, upsample_factor=bootstrap_upsample_factor
+        )
 
-    avg_psf = robust_average(accepted_crops, combine=combine, trim_fraction=trim_fraction)
+    avg_psf = robust_average(
+        accepted_crops, combine=combine, trim_fraction=trim_fraction
+    )
 
     if apodize_tails:
         Z, Y, X = avg_psf.shape
         center_final = (Z / 2 - 0.5, Y / 2 - 0.5, X / 2 - 0.5)
         cov_final = _windowed_covariance(avg_psf, center_final, radius_z, radius_xy)
         tail_mask = _soft_ellipsoid_mask(
-            avg_psf.shape, center_final, cov_final,
-            inner_sigma=apodize_inner_sigma_mult, outer_sigma=apodize_outer_sigma_mult,
+            avg_psf.shape,
+            center_final,
+            cov_final,
+            inner_sigma=apodize_inner_sigma_mult,
+            outer_sigma=apodize_outer_sigma_mult,
         )
         avg_psf = avg_psf * tail_mask
 
@@ -732,22 +802,36 @@ def inspect_bead_scores(
     )
     export_bead_scores_csv(scores, scores_csv_path)
     n_accepted = sum(1 for s in scores if s["accepted"])
-    print(f"Scored {len(scores)} beads, {n_accepted} pass current thresholds. "
-          f"Wrote {Path(scores_csv_path).absolute()}")
+    print(
+        f"Scored {len(scores)} beads, {n_accepted} pass current thresholds. "
+        f"Wrote {Path(scores_csv_path).absolute()}"
+    )
 
 
 if __name__ == "__main__":
     viewer = napari.Viewer()
 
-    viewer.add_shapes(name="Detection ROI", edge_color="red", face_color="transparent", edge_width=5)
+    viewer.add_shapes(
+        name="Detection ROI", edge_color="red", face_color="transparent", edge_width=5
+    )
     # Also add an empty Points layer so it's ready for manual clicking
-    viewer.add_points(np.empty((0, 4)), name="Beads", size=5, face_color="transparent", border_color="red", ndim=4)
+    viewer.add_points(
+        np.empty((0, 4)),
+        name="Beads",
+        size=5,
+        face_color="transparent",
+        border_color="red",
+        ndim=4,
+    )
 
-    viewer.window.add_dock_widget(load_lazy_ome_tiff(), name="1. Load OME-TIFF", area="right")
+    viewer.window.add_dock_widget(
+        load_lazy_ome_tiff(), name="1. Load OME-TIFF", area="right"
+    )
     viewer.window.add_dock_widget(detect_beads(), name="2. Detect Beads", area="right")
 
     # Save/Load widgets grouped together
     from qtpy.QtWidgets import QWidget, QVBoxLayout
+
     io_widget = QWidget()
     io_layout = QVBoxLayout()
     io_layout.addWidget(save_points().native)
@@ -755,7 +839,11 @@ if __name__ == "__main__":
     io_widget.setLayout(io_layout)
     viewer.window.add_dock_widget(io_widget, name="2.5 Save/Load Points", area="right")
 
-    viewer.window.add_dock_widget(extract_average_psf(), name="3. Extract & Average PSF", area="right")
-    viewer.window.add_dock_widget(inspect_bead_scores(), name="3.5 Inspect Bead Scores", area="right")
+    viewer.window.add_dock_widget(
+        extract_average_psf(), name="3. Extract & Average PSF", area="right"
+    )
+    viewer.window.add_dock_widget(
+        inspect_bead_scores(), name="3.5 Inspect Bead Scores", area="right"
+    )
 
     napari.run()

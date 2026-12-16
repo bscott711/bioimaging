@@ -40,6 +40,9 @@ def submit_admitted(submit, /, *args, poll_s: float = 10.0, **kwargs):
             if admitted:
                 return submit(*args, **kwargs)
         if not announced:
-            print("backfill lane closed (live acquisition or queue full); waiting to submit...", flush=True)
+            print(
+                "backfill lane closed (live acquisition or queue full); waiting to submit...",
+                flush=True,
+            )
             announced = True
         time.sleep(poll_s)

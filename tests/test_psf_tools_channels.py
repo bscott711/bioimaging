@@ -139,7 +139,9 @@ def test_plan_follows_a_rewritten_acqsettings(tmp_path):
     assert [p[2] for p in get_extraction_plan(master)] == ["488nm", "561nm"]
     _acq(acq, ["405 nm", "640 nm"])
     st = acq.stat()
-    os.utime(acq, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # distinct mtime on coarse clocks
+    os.utime(
+        acq, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000)
+    )  # distinct mtime on coarse clocks
     assert [p[2] for p in get_extraction_plan(master)] == ["405nm", "640nm"]
 
 

@@ -21,9 +21,10 @@ def _token(word):
     on into lowercase letters, so `Imaging`, `Long`, `Strong`, `Cavity`,
     `Zygote` and `desire` no longer match `ng`, `cav`, `yg` or `sir`.
     """
-    return (
-        r"(?:(?<![A-Za-z])(?i:%s)|(?<=[a-z0-9])%s(?i:%s))(?![a-z])"
-        % (word, word[0].upper(), word[1:])
+    return r"(?:(?<![A-Za-z])(?i:%s)|(?<=[a-z0-9])%s(?i:%s))(?![a-z])" % (
+        word,
+        word[0].upper(),
+        word[1:],
     )
 
 
@@ -36,7 +37,7 @@ def _number(digits):
 # case-sensitive on the ORIGINAL folder name (see `_token`); the case-folded
 # alternatives are wrapped in `(?i:...)`.
 FLUOROPHORES = {
-    r"(?i:mng|gfp|calcein)|" + _token("ng"): 'GFP/mNG (488)',
+    r"(?i:mng|gfp|calcein)|" + _token("ng"): "GFP/mNG (488)",
     # `msca`/`msc`/`scarlet` alone miss bare "Sca"/"Sc" tokens (e.g.
     # "..._Sca_memNG", no leading "m") that real dataset folders use --
     # the `(?:^|[_-])sca?(?:[_-]|$)` alternative catches those as their own
@@ -44,20 +45,21 @@ FLUOROPHORES = {
     # substring match that would false-positive on words like "tetraspeck"
     # or "escape" that merely contain "sc"/"sca".
     r"(?i:msca|msc|scarlet|tdtomato|tdtom|(?:^|[_-])sca?(?:[_-]|$))|"
-    + _number("568"): 'mScarlet/CF568/TdTomato (561)',
-    r"(?i:cf647)|" + _number("647") + "|" + _token("sir"): 'CF647/SiR (640)',
-    r"(?i:hoechst|dapi|violet)": 'Hoechst/Violet (405)',
-    r"(?i:beads)|" + _token("yg"): 'YG Beads (488 nm excitation)',
-    _token("cav"): 'Calcein Violet (cav) [Excited by 405nm]',
-    r"(?i:flm)": 'Fetal Liver Macrophage (flm)',
+    + _number("568"): "mScarlet/CF568/TdTomato (561)",
+    r"(?i:cf647)|" + _number("647") + "|" + _token("sir"): "CF647/SiR (640)",
+    r"(?i:hoechst|dapi|violet)": "Hoechst/Violet (405)",
+    r"(?i:beads)|" + _token("yg"): "YG Beads (488 nm excitation)",
+    _token("cav"): "Calcein Violet (cav) [Excited by 405nm]",
+    r"(?i:flm)": "Fetal Liver Macrophage (flm)",
     # FYVE is a PI3P-binding probe domain fused to an existing FP (e.g.
     # "mSc2xFYVE"), not its own excitation line -- deliberately has no
     # wavelength number so it contributes to Detected_Channels for
     # reporting without affecting extraction_plan's has_488/has_561/etc
     # wavelength checks (same reasoning as excluding `flm` from channel
     # count, see scripts/probes/logic.py).
-    r"(?i:2xfyve|fyve)": 'FYVE domain (PI3P probe, fused to GFP/mScarlet -- not a separate channel)',
+    r"(?i:2xfyve|fyve)": "FYVE domain (PI3P probe, fused to GFP/mScarlet -- not a separate channel)",
 }
+
 
 def parse_name_for_fluorophores(name):
     # Match on the original-case name: `_token` uses capitalisation to tell
@@ -67,6 +69,7 @@ def parse_name_for_fluorophores(name):
         if re.search(pattern, name):
             found.append(std_name)
     return found
+
 
 def find_acq_settings(folder, max_depth=ACQ_SETTINGS_MAX_DEPTH):
     """AcqSettings.txt files at the shallowest level under `folder` that has any
@@ -86,9 +89,7 @@ def find_acq_settings(folder, max_depth=ACQ_SETTINGS_MAX_DEPTH):
                 found.append(candidate)
             if _depth < max_depth:
                 try:
-                    next_level.extend(
-                        sorted(e for e in d.iterdir() if e.is_dir())
-                    )
+                    next_level.extend(sorted(e for e in d.iterdir() if e.is_dir()))
                 except OSError:
                     continue
         if found:
@@ -106,7 +107,7 @@ def _load_acq_channels(path: str, mtime_ns: int) -> list:
     file was found). Raises on unreadable or non-JSON content; failures are not
     cached either (lru_cache stores returns only).
     """
-    with open(path, 'r') as f:
+    with open(path, "r") as f:
         return json.load(f).get("channels", [])
 
 
@@ -153,7 +154,7 @@ def analyze_folder(item):
         "Folder": dir_name,
         "Source": source,
         "Raw_Configs": config_types,
-        "Detected_Channels": parsed_channels
+        "Detected_Channels": parsed_channels,
     }
 
 
@@ -172,9 +173,11 @@ def analyze_directory(base_dir):
 if __name__ == "__main__":
     base_dir = "/mmfs2/scratch/SDSMT.LOCAL/bscott/DataUpload/"
     results = analyze_directory(base_dir)
-    
+
     print(f"{'Folder Name':<50} | {'Source':<35} | {'Detected Channels'}")
     print("-" * 120)
-    for r in sorted(results, key=lambda x: x['Folder']):
-        chans = ", ".join(r['Detected_Channels']) if r['Detected_Channels'] else "Unknown"
+    for r in sorted(results, key=lambda x: x["Folder"]):
+        chans = (
+            ", ".join(r["Detected_Channels"]) if r["Detected_Channels"] else "Unknown"
+        )
         print(f"{r['Folder']:<50} | {r['Source']:<35} | {chans}")
