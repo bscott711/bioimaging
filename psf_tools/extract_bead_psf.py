@@ -608,12 +608,15 @@ def resolve_dz_psf(requested: float, source_path) -> float:
     except ZStepUnknown:
         return float(requested)
     if abs(found - requested) > 1e-6:
-        warnings.warn(
+        msg = (
             f"dz_psf={requested} um does not match the bead stack's z step "
             f"({found} um, from AcqSettings.txt next to {source_path}); "
-            f"tagging the PSF with {found} um.",
-            stacklevel=2,
+            f"tagging the PSF with {found} um."
         )
+        print(
+            f"WARNING: {msg}"
+        )  # a warning raised in a napari callback is easy to miss
+        warnings.warn(msg, stacklevel=2)
     return found
 
 

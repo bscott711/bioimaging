@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""One-off experiment (NOT library code, not imported by production or tests): deskew one
-timepoint of one cell at sheet angles 5..85 deg with a given PSF, one pipeline job per angle.
+"""One-off experiment (NOT library code, not imported by production or tests): deskew
+one timepoint of one cell at sheet angles 5..85 deg with a given PSF, one pipeline job
+per angle.
 
-Hard-wired to one dataset (below) and it writes its `AngleSweep_v2` output directory INSIDE
-that raw dataset folder, so it needs editing for any other use (review PSF-08). Tickets go
-through the backfill admission lane (`psf_tools._sweep_common`), never around a live run.
+Hard-wired to one dataset (below) and it writes its `AngleSweep_v2` output directory
+INSIDE that raw dataset folder, so it needs editing for any other use (review PSF-08).
+Tickets go through the backfill admission lane (`psf_tools._sweep_common`), never around
+a live run.
 
-  uv run python -m psf_tools.sweep_deskew_angles --psf <psf.tif> --psf-dz-um <z-step of that PSF>
+  uv run python -m psf_tools.sweep_deskew_angles --psf <psf.tif>
+      --psf-dz-um <z-step of that PSF>
 
 The PSF is a required argument: this script used to default to the 20260622 PSF while
 production decon uses a newer one (OR-04). The PSF's own z-step is also required (a PSF
@@ -111,7 +114,8 @@ def main(psf_path, psf_dz_um):
     print(f"\nSweep complete: {len(succeeded)} succeeded, {len(failed)} failed.")
     if failed:
         print(
-            f"Failed angles (missing/stale output, do not trust these in compare_angles_napari.py): {failed}"
+            "Failed angles (missing/stale output, do not trust these in "
+            f"compare_angles_napari.py): {failed}"
         )
     print(f"Succeeded angles: {succeeded}")
 

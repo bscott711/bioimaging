@@ -25,7 +25,10 @@ def sweep_max_inflight() -> int:
 
 
 def jobs_base() -> Path:
-    """The jobs directory the queue, `completed/` and `failed/` live in (honours PETAKIT_JOBS_DIR)."""
+    """The jobs directory the queue, `completed/` and `failed/` live in.
+
+    Honours PETAKIT_JOBS_DIR.
+    """
     return lanes.jobs_dir()
 
 
@@ -41,7 +44,8 @@ def submit_admitted(submit, /, *args, poll_s: float = 10.0, **kwargs):
                 return submit(*args, **kwargs)
         if not announced:
             print(
-                "backfill lane closed (live acquisition or queue full); waiting to submit...",
+                "backfill lane closed (live acquisition or queue full); "
+                "waiting to submit...",
                 flush=True,
             )
             announced = True

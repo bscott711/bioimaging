@@ -2,9 +2,9 @@
 PSF-08): 2 x 25 decon iteration counts on one hard-wired dataset, then a deskew of each.
 
 Its Decon_* result folders are written INSIDE that raw dataset. Tickets go through the
-backfill admission lane (`psf_tools._sweep_common`), and completion is watched in the real
-jobs directory (it used to watch `~/petakit_jobs`, which does not exist). The PSF and its
-z-step are required arguments (OR-04: the old 20260622 default was superseded).
+backfill admission lane (`psf_tools._sweep_common`), and completion is watched in the
+real jobs directory (it used to watch `~/petakit_jobs`, which does not exist). The PSF
+and its z-step are required arguments (OR-04: the old 20260622 default was superseded).
 
   uv run python -m psf_tools.decon_iteration_sweep --psf <psf.tif> --dz-psf <step>
 """
@@ -13,6 +13,7 @@ import argparse
 import time
 import sys
 from pathlib import Path
+from opym import lanes
 from opym.petakit import submit_remote_decon_job, submit_remote_deskew_job
 
 from psf_tools._sweep_common import jobs_base, submit_admitted
@@ -67,6 +68,7 @@ def main(psf_path, dz_psf):
                 rl_method=method,
                 z_step_um=z_step_um,
                 dz_psf=dz_psf,
+                queue_dir=lanes.backfill_queue_dir(),
             )
             decon_tickets.append((ticket, result_dir))
             # Sleep 5ms to guarantee unique timestamps for the ticket filenames
@@ -88,7 +90,8 @@ def main(psf_path, dz_psf):
                 failed += 1
 
         sys.stdout.write(
-            f"\r⏱️  Decon Sweep Elapsed: {elapsed}s | Completed: {completed}/50 | Failed: {failed}/50{' ' * 5}"
+            f"\r⏱️  Decon Sweep Elapsed: {elapsed}s "
+            f"| Completed: {completed}/50 | Failed: {failed}/50{' ' * 5}"
         )
         sys.stdout.flush()
 
@@ -116,6 +119,7 @@ def main(psf_path, dz_psf):
             z_step_um=0.3,
             rotate=True,
             reverse=True,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         deskew_tickets.append(ticket)
 
@@ -135,7 +139,8 @@ def main(psf_path, dz_psf):
                 failed += 1
 
         sys.stdout.write(
-            f"\r⏱️  Deskew Sweep Elapsed: {elapsed}s | Completed: {completed}/50 | Failed: {failed}/50{' ' * 5}"
+            f"\r⏱️  Deskew Sweep Elapsed: {elapsed}s "
+            f"| Completed: {completed}/50 | Failed: {failed}/50{' ' * 5}"
         )
         sys.stdout.flush()
 

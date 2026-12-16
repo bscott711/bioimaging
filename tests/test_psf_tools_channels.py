@@ -1,5 +1,5 @@
-"""PSF-03 (token-anchored fluorophore patterns) and PSF-04 (AcqSettings lookup that follows the
-filesystem) for psf_tools.analyze_channels / psf_tools.extraction_plan."""
+"""PSF-03 (token-anchored fluorophore patterns) and PSF-04 (AcqSettings lookup that
+follows the filesystem) for psf_tools.analyze_channels / psf_tools.extraction_plan."""
 
 import json
 import os
@@ -21,7 +21,7 @@ YG = "YG Beads (488 nm excitation)"
 CAV = "Calcein Violet (cav) [Excited by 405nm]"
 
 
-# ---- PSF-03 -----------------------------------------------------------------------------
+# ---- PSF-03 --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_real_style_names_still_match(name, present):
     assert present in parse_name_for_fluorophores(name)
 
 
-# ---- find_acq_settings ------------------------------------------------------------------
+# ---- find_acq_settings ---------------------------------------------------------------
 
 
 def _acq(path: Path, configs):
@@ -112,7 +112,7 @@ def test_find_acq_settings_is_depth_bounded(tmp_path):
     assert find_acq_settings(tmp_path) == [p]
 
 
-# ---- PSF-04 -----------------------------------------------------------------------------
+# ---- PSF-04 --------------------------------------------------------------------------
 
 
 def _master(tmp_path: Path, exp="20250101_exp", sample="cell1") -> Path:
@@ -127,7 +127,8 @@ def test_plan_picks_up_an_acqsettings_that_arrives_later(tmp_path):
     master = _master(tmp_path)
     # No AcqSettings yet, no fluorophore in the names: no channels.
     assert get_extraction_plan(master) == []
-    # The settings file arrives (two configs, one per laser pair): the same process must see it.
+    # The settings file arrives (two configs, one per laser pair): the same process
+    # must see it.
     _acq(master.parent / "AcqSettings.txt", ["488 nm", "561 nm"])
     plan = get_extraction_plan(master)
     assert [(p[2]) for p in plan] == ["488nm", "561nm"]

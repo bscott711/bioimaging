@@ -29,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+from opym import lanes
 from opym.petakit import submit_remote_decon_job, submit_remote_deskew_job
 
 from psf_tools._sweep_common import jobs_base, submit_admitted
@@ -44,7 +45,8 @@ def _detect_channel_pattern(target_dir):
 
 
 def _wait_for_tickets(tickets, label):
-    # the real jobs dir (this used to watch ~/petakit_jobs, which does not exist: the wait never finished)
+    # the real jobs dir (this used to watch ~/petakit_jobs, which does not exist: the
+    # wait never finished)
     base_dir = jobs_base()
     start_time = time.time()
     while True:
@@ -98,12 +100,14 @@ def run_comparison(
             rl_method=rl_method,
             z_step_um=z_step_um,
             dz_psf=dz_psf,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         decon_tickets.append((ticket, result_dir))
         time.sleep(0.005)  # guarantee unique ticket-file timestamps
 
     print(
-        f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: {list(psf_candidates)}"
+        f"Dispatched {len(decon_tickets)} decon jobs across candidate PSFs: "
+        f"{list(psf_candidates)}"
     )
     if not _wait_for_tickets(decon_tickets, "Decon"):
         return
@@ -118,6 +122,7 @@ def run_comparison(
             z_step_um=z_step_um,
             rotate=True,
             reverse=True,
+            queue_dir=lanes.backfill_queue_dir(),
         )
         deskew_tickets.append((deskew_ticket, result_dir))
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Write the synthetic PSF set from a fit (fit_synthetic_psf.py).
 
-  syn_{488,561}      production support (81 x 31 x 31): isolates the model from the support
-  synL_{488,561}     large support (161 x 95 x 95): carries the tail out to +-5.6 um of lab z
+  syn_{488,561}      production support (81 x 31 x 31): isolates the model from the
+                     support
+  synL_{488,561}     large support (161 x 95 x 95): carries the tail out to +-5.6 um of
+                     lab z
   synL_sa0_{488,561} large, spherical terms (Noll 11, 22) zeroed: the aberration control
 
 Files are (k, axis1=v coverslip, axis2=u tilted), like the measured bead PSF, sum-
@@ -58,8 +60,9 @@ def channel_model(
             lobe_off_um=m.lobe_off_um * EXC_RATIO,
             lobe_sigma_um=m.lobe_sigma_um * EXC_RATIO,
         )
-    # 488: the model keeps the fit's own wavelength, so the fitted Zernike radians stay valid (PSF-11: resetting it to EM_488
-    # = 0.517 um without rescaling them was a ~0.4 % mismatch)
+    # 488: the model keeps the fit's own wavelength, so the fitted Zernike radians stay
+    # valid (PSF-11: resetting it to EM_488 = 0.517 um without rescaling them was a
+    # ~0.4 % mismatch)
     return m
 
 
@@ -73,8 +76,9 @@ def main(argv=None) -> int:
         "--psfs-json",
         type=Path,
         default=None,
-        help="where to write the {name: path} index; default <out-dir>/../../psfs.json, the decon-v2 workspace "
-        "layout (<workspace>/<anything>/<out-dir>) that psf_tools.decon_v2_trial.load_psfs reads",
+        help="where to write the {name: path} index; default <out-dir>/../../psfs.json, "
+        "the decon-v2 workspace layout (<workspace>/<anything>/<out-dir>) that "
+        "psf_tools.decon_v2_trial.load_psfs reads",
     )
     a = ap.parse_args(argv)
     psfs_json = a.psfs_json or a.out_dir.parent.parent / "psfs.json"
@@ -119,10 +123,13 @@ def main(argv=None) -> int:
             )
             index[f"{key}_{ch}"] = str(path)
             print(
-                f"{path.name}: shape {psf.shape}, peak {np.unravel_index(psf.argmax(), psf.shape)}, "
-                f"energy beyond +-15 u px {1 - psf[:, shape[1] // 2 - 15 : shape[1] // 2 + 16, :].sum() / 1:.4f}"
+                f"{path.name}: shape {psf.shape}, "
+                f"peak {np.unravel_index(psf.argmax(), psf.shape)}, "
+                "energy beyond +-15 u px "
+                f"{1 - psf[:, shape[1] // 2 - 15 : shape[1] // 2 + 16, :].sum() / 1:.4f}"
                 if shape[1] > 31
-                else f"{path.name}: shape {psf.shape}, peak {np.unravel_index(psf.argmax(), psf.shape)}"
+                else f"{path.name}: shape {psf.shape}, "
+                f"peak {np.unravel_index(psf.argmax(), psf.shape)}"
             )
     psfs_json.parent.mkdir(parents=True, exist_ok=True)
     psfs_json.write_text(json.dumps(index, indent=1))

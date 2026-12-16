@@ -16,12 +16,14 @@ Only T=0 is processed (fast; the streaking is already visible in a single
 volume). Everything mirrors the staging/submit/poll pattern already validated in
 ``psf_tools/sweep_deskew_angles.py``.
 
-One-off experiment, NOT library code (not imported by production or tests; review PSF-08).
-Output goes next to the raw dataset by default (override with --output-base), and tickets go
-through the backfill admission lane (`psf_tools._sweep_common`). The PSF and its z-step are
-required arguments (OR-04: the old 20260622 default was superseded in production).
+One-off experiment, NOT library code (not imported by production or tests; review
+PSF-08). Output goes next to the raw dataset by default (override with --output-base),
+and tickets go through the backfill admission lane (`psf_tools._sweep_common`). The PSF
+and its z-step are required arguments (OR-04: the old 20260622 default was superseded in
+production).
 
-Run:  uv run python -m psf_tools.omw_rl_comparison --psf <psf.tif> --psf-dz-um <step> --help
+Run:
+  uv run python -m psf_tools.omw_rl_comparison --psf <psf.tif> --psf-dz-um <step> --help
 """
 
 from __future__ import annotations
@@ -212,7 +214,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--psf-dz-um",
         type=float,
         required=True,
-        help="z-step the PSF was acquired at, microns (the matching bead stack's step).",
+        help="z-step the PSF was acquired at, microns "
+        "(the matching bead stack's step).",
     )
     p.add_argument(
         "--channel", type=int, default=0, help="Camera/channel index to deconvolve."

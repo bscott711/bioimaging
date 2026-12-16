@@ -1,9 +1,14 @@
-"""Review rows PSF-05/07/08/09/10/11/12/13/15 for psf_tools: deprecation, z-step from the bead stack, sweep admission,
-far-corner axes, synthetic-PSF writer, cohort stage reuse, and that the one-off scripts do nothing on import."""
+"""Review rows PSF-05/07/08/09/10/11/12/13/15 for psf_tools: deprecation, z-step from
+the bead stack, sweep admission, far-corner axes, synthetic-PSF writer, cohort stage
+reuse, and that the one-off scripts do nothing on import."""
 
+import ast
+import fnmatch
 import importlib
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 import warnings
@@ -16,7 +21,7 @@ import tifffile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-# ---- PSF-05 ---------------------------------------------------------------------------
+# ---- PSF-05 --------------------------------------------------------------------------
 
 
 def test_retrieve_pupil_phase_warns_deprecated():
@@ -36,12 +41,25 @@ def test_retrieve_pupil_phase_warns_deprecated():
 
 def test_importing_phase_retrieve_does_not_warn():
     # synthetic_opm_psf imports zernike_noll from it; that import must stay quiet.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        import psf_tools.synthetic_opm_psf  # noqa: F401
+    # A fresh interpreter: in-process the module is usually already imported and the
+    # check would pass without importing anything.
+    repo_root = Path(__file__).resolve().parents[1]
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "error::DeprecationWarning",
+            "-c",
+            "import psf_tools.synthetic_opm_psf",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
 
 
-# ---- PSF-07 ---------------------------------------------------------------------------
+# ---- PSF-07 --------------------------------------------------------------------------
 
 
 def _acq_with_step(folder: Path, step) -> Path:
@@ -61,6 +79,15 @@ def test_dz_psf_comes_from_the_bead_stack_and_a_mismatch_warns(tmp_path):
         assert resolve_dz_psf(0.2, src) == 0.2  # agreement: quiet
 
 
+def test_dz_psf_mismatch_is_also_printed(tmp_path, capsys):
+    from psf_tools.extract_bead_psf import resolve_dz_psf
+
+    src = _acq_with_step(tmp_path, 0.2)
+    with pytest.warns(UserWarning):
+        resolve_dz_psf(0.1, src)
+    assert "does not match" in capsys.readouterr().out
+
+
 def test_dz_psf_falls_back_to_the_typed_value_when_unreadable(tmp_path):
     from psf_tools.extract_bead_psf import resolve_dz_psf
 
@@ -69,11 +96,12 @@ def test_dz_psf_falls_back_to_the_typed_value_when_unreadable(tmp_path):
     assert resolve_dz_psf(0.1, _acq_with_step(tmp_path / "nostep", None)) == 0.1
 
 
-# ---- PSF-08: sweep admission ----------------------------------------------------------
+# ---- PSF-08: sweep admission ---------------------------------------------------------
 
 
 def test_submit_admitted_waits_for_a_live_lease_then_submits(tmp_path, monkeypatch):
     from opym import lanes
+
     from psf_tools import _sweep_common as sc
 
     monkeypatch.setenv("PETAKIT_JOBS_DIR", str(tmp_path))
@@ -100,6 +128,7 @@ def test_submit_admitted_waits_for_a_live_lease_then_submits(tmp_path, monkeypat
 
 def test_submit_admitted_respects_the_inflight_cap(tmp_path, monkeypatch):
     from opym import lanes
+
     from psf_tools import _sweep_common as sc
 
     monkeypatch.setenv("PETAKIT_JOBS_DIR", str(tmp_path))
@@ -139,7 +168,8 @@ def test_default_sweep_cap_when_env_unset(monkeypatch):
     ],
 )
 def test_sweeps_have_no_default_psf(module, flags):
-    """OR-04: the PSF (and its z step) must be given; the old 20260622 default is gone."""
+    """OR-04: the PSF (and its z step) must be given; the old 20260622 default is
+    gone."""
     mod = importlib.import_module(module)
     src = Path(mod.__file__).read_text()
     assert "20260622_averaged_psf" not in src
@@ -173,7 +203,86 @@ def test_decon_psf_comparison_watches_the_real_jobs_dir(tmp_path, monkeypatch):
     )  # found in <jobs>/completed, not ~/petakit_jobs
 
 
-# ---- PSF-09 ---------------------------------------------------------------------------
+SWEEP_MODULES = (
+    "sweep_deskew_angles",
+    "omw_rl_comparison",
+    "decon_iteration_sweep",
+    "decon_psf_comparison",
+)
+
+
+def _submit_admitted_violations(src: str) -> list[str]:
+    """Problems in one sweep module's source: a `submit_*_job` name used anywhere but as
+    an argument of `submit_admitted(...)`, no `submit_admitted` call, or a ticket submit
+    without `queue_dir`."""
+    tree = ast.parse(src)
+    problems = []
+    allowed = set()  # id() of the Name nodes that are first argument of submit_admitted
+    n_admitted = 0
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "submit_admitted"
+        ):
+            n_admitted += 1
+            if not node.args:
+                problems.append(f"line {node.lineno}: submit_admitted without a submit")
+                continue
+            first = node.args[0]
+            if isinstance(first, ast.Name) and fnmatch.fnmatch(
+                first.id, "submit_*_job"
+            ):
+                allowed.add(id(first))
+            if not any(k.arg == "queue_dir" for k in node.keywords):
+                problems.append(
+                    f"line {node.lineno}: submit_admitted without queue_dir"
+                )
+    if n_admitted == 0:
+        problems.append("no submit_admitted call")
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Name):
+            names = [(node.id, node.lineno, id(node))]
+        elif isinstance(node, ast.Attribute):
+            names = [(node.attr, node.lineno, id(node))]
+        for name, lineno, nid in names:
+            if fnmatch.fnmatch(name, "submit_*_job") and nid not in allowed:
+                problems.append(f"line {lineno}: {name} used outside submit_admitted")
+    return problems
+
+
+def _sweep_source(name: str) -> str:
+    return (
+        Path(__file__).resolve().parents[1] / "psf_tools" / f"{name}.py"
+    ).read_text()
+
+
+@pytest.mark.parametrize("name", SWEEP_MODULES)
+def test_every_sweep_submits_through_admission_with_the_admission_queue(name):
+    """PSF-08: tickets go through `submit_admitted` and into
+    `lanes.backfill_queue_dir()`, never straight to `submit_*_job` and never to the
+    module-constant queue."""
+    assert _submit_admitted_violations(_sweep_source(name)) == []
+
+
+def test_the_sweep_admission_check_catches_a_direct_submit_and_a_missing_queue_dir():
+    src = _sweep_source("decon_psf_comparison")
+    direct = src.replace(
+        "submit_admitted(\n            submit_remote_decon_job,",
+        "submit_remote_decon_job(",
+        1,
+    )
+    assert direct != src
+    assert any(
+        "outside submit_admitted" in p for p in _submit_admitted_violations(direct)
+    )
+    no_queue = src.replace("queue_dir=lanes.backfill_queue_dir(),", "", 1)
+    assert no_queue != src
+    assert any("without queue_dir" in p for p in _submit_admitted_violations(no_queue))
+
+
+# ---- PSF-09 --------------------------------------------------------------------------
 
 
 def test_far_corner_median_uses_the_yx_corner_of_a_yxz_tiff():
@@ -183,15 +292,15 @@ def test_far_corner_median_uses_the_yx_corner_of_a_yxz_tiff():
     dsr = np.full((ny, nx, nz), 1000.0)
     dsr[:40, :40, :] = 7.0  # the y-x corner, all z
     assert far_corner_median(dsr) == 7.0
-    # The old slice `dsr[:, :40, :40]` (x < 40, z < 40, all y) would have seen mostly 1000.
+    # The old slice `dsr[:, :40, :40]` (x < 40, z < 40, all y) would have seen mostly
+    # 1000.
     assert float(np.median(dsr[:, :40, :40])) != 7.0
 
 
-# ---- PSF-10/11 ------------------------------------------------------------------------
+# ---- PSF-10/11 -----------------------------------------------------------------------
 
 
 def test_channel_model_488_keeps_the_fit_wavelength_and_561_rescales():
-    from dataclasses import replace
 
     from psf_tools.make_synthetic_psfs import EM_561, channel_model
     from psf_tools.synthetic_opm_psf import OPMPSFModel
@@ -245,7 +354,7 @@ def test_make_synthetic_psfs_writes_the_index_where_told(tmp_path, monkeypatch):
     assert (tmp_path / "ws" / "psfs.json").is_file()
 
 
-# ---- PSF-12 ---------------------------------------------------------------------------
+# ---- PSF-12 --------------------------------------------------------------------------
 
 
 def test_has_all_staged_needs_every_channel_and_timepoint(tmp_path):
@@ -274,7 +383,7 @@ def test_cohort_cli_fails_early_without_a_cohort(monkeypatch, capsys):
     assert "OPYM_SEG_ROOT" in capsys.readouterr().err
 
 
-# ---- PSF-13/15 ------------------------------------------------------------------------
+# ---- PSF-13/15 -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -287,6 +396,31 @@ def test_measure_scripts_do_nothing_on_import_and_take_arguments(module):
     assert callable(mod.main)
     with pytest.raises(SystemExit):
         mod.main([])  # required arguments
+
+
+def test_plot_master_psf_does_nothing_on_import_and_takes_arguments(capsys):
+    mod = importlib.import_module("psf_tools.plot_master_psf")
+    assert callable(mod.main)
+    with pytest.raises(SystemExit) as e:
+        mod.main(["--help"])
+    assert e.value.code == 0
+    with pytest.raises(SystemExit) as e:
+        mod.main([])  # --psf is required
+    assert e.value.code == 2
+
+
+def test_plot_master_psf_writes_the_png_next_to_the_psf(tmp_path):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from psf_tools.plot_master_psf import main
+
+    p = tmp_path / "psf.tif"
+    tifffile.imwrite(p, np.random.default_rng(0).random((6, 8, 8)).astype(np.float32))
+    main(["--psf", str(p)])
+    assert (tmp_path / "psf.png").is_file()
+    main(["--psf", str(p), "--out", str(tmp_path / "o.png")])
+    assert (tmp_path / "o.png").is_file()
 
 
 def test_measure_psf_runs_on_a_synthetic_psf(tmp_path, capsys):
@@ -309,6 +443,7 @@ def test_measure_psf_runs_on_a_synthetic_psf(tmp_path, capsys):
 
 def test_opym_dir_is_the_imported_opym():
     import opym
+
     from psf_tools import decon_v2_trial as T
 
     assert T.OPYM_DIR == Path(opym.__file__).resolve().parent

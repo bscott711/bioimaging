@@ -603,8 +603,12 @@ def gate(cell: str, variant_name: str = "prod") -> dict:
 
 
 def far_corner_median(dsr_yxz: np.ndarray, side: int = 40) -> float:
-    """Median of the (y, x) corner `[:side, :side]` over all z of a DSR TIFF. PetaKit writes the TIFF as (y, x, z) (see `as_zyx`),
-    so it is transposed to (z, y, x) first; PSF-09: slicing it as-is took x < side and z < side over all y, not a y-x corner."""
+    """Median of the (y, x) corner `[:side, :side]` over all z of a DSR TIFF.
+
+    PetaKit writes the TIFF as (y, x, z) (see `as_zyx`), so it is transposed to
+    (z, y, x) first; PSF-09: slicing it as-is took x < side and z < side over all y,
+    not a y-x corner.
+    """
     return float(np.median(np.transpose(dsr_yxz, (2, 0, 1))[:, :side, :side]))
 
 

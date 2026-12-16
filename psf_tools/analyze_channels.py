@@ -21,16 +21,13 @@ def _token(word):
     on into lowercase letters, so `Imaging`, `Long`, `Strong`, `Cavity`,
     `Zygote` and `desire` no longer match `ng`, `cav`, `yg` or `sir`.
     """
-    return r"(?:(?<![A-Za-z])(?i:%s)|(?<=[a-z0-9])%s(?i:%s))(?![a-z])" % (
-        word,
-        word[0].upper(),
-        word[1:],
-    )
+    first = word[0].upper()
+    return rf"(?:(?<![A-Za-z])(?i:{word})|(?<=[a-z0-9]){first}(?i:{word[1:]}))(?![a-z])"
 
 
 def _number(digits):
     """A wavelength number that is not part of a longer digit run (dates, ids)."""
-    return r"(?<!\d)%s(?!\d)" % digits
+    return rf"(?<!\d){digits}(?!\d)"
 
 
 # Known fluorophore patterns and their standardized names. Patterns are

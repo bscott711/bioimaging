@@ -19,7 +19,11 @@ is seen on the next call.
 
 `extract_bead_psf.py` (napari bead averaging; tags the PSF with the stack's z step),
 `curate_bead_psf.py`, `synthetic_opm_psf.py`, `fit_synthetic_psf.py`, `make_synthetic_psfs.py`,
-`decon_haze_bg.py`.
+`decon_haze_bg.py`, `synthetic_psf_bands.py` (one synthetic OPM PSF per laser line from a fit of
+`synthetic_opm_psf.OPMPSFModel`, with sidecars, a `psf_map.json` and the fit gate; see the root
+`README.md`, "Per-band synthetic PSFs"), `psf_lab_metrics.py` (lab-frame FWHM, uprightness, the fit
+gate and the PetaKit `psf_gen_new` edge-row loss of a raw-skewed PSF; shared by the fitter and the
+band generator).
 
 ## Deprecated
 
@@ -44,3 +48,13 @@ folder) and never belong on a production path.
 - Diagnostics and plots: `measure_psf.py`, `measure_data_psf.py` (sigma along the raw scan axis
   is not skew-corrected, PSF-13), `analyze_channels.py`'s `__main__`, `compare_angles_napari.py`,
   `plot_*.py`.
+
+## Known limits
+
+- The sweeps wait for admission (`submit_admitted`) and poll forever while the server is down or the
+  lane stays closed; interrupt them by hand.
+- `find_acq_settings` scans up to 3 levels below a sample folder, shallowest first. The review asked for
+  one level; real data holds AcqSettings.txt 2 levels down.
+- PSF-06: the dark-map pooling checks only that the volume shapes are equal, because no camera crop
+  origin is recorded in the raw stores. Follow-up in opym: record the camera ROI in the store
+  attributes at receive time, then compare it in `decon_v2_trial.estimate_dark_map_all`.
