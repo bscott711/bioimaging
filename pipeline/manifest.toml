@@ -13,6 +13,8 @@
 #   pins        files in that repo that pin opym by commit (empty: it does not pin opym)
 #   deployed    the commit in production, "" while nobody has recorded it. Set it in the
 #               same PR or commit that records a deploy; never guess it.
+#   deployed_read  (optional) the date `deployed` was last read on the machine or set by a deploy.
+#               What the value rests on, per repo, is in pipeline/machines.md.
 #
 # This file is public. It holds no network addresses, ports, user names or credential paths.
 
@@ -36,7 +38,8 @@ role = "Microscope control for the OPM rig; streams frames and sends the backfil
 dirs = ["pymmcore-gui"]
 deploy = "The rig's launcher pulls the branch rig-deploy at every launch; nothing reaches the rig without the user's word."
 pins = ["pyproject.toml"]
-deployed = ""
+deployed = "67c127ebdd463c064b5df05118b0a04676a7dffb"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "CRISPy"
@@ -48,7 +51,8 @@ role = "ASI CRISP autofocus library that pymmcore-gui installs from a sibling fo
 dirs = ["CRISPy"]
 deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
 pins = []
-deployed = ""
+deployed = "a10532594bcc008aadb3c254f6d50defdf83b088"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "ndv"
@@ -60,7 +64,8 @@ role = "Image viewer library (fork) that pymmcore-gui installs from a sibling fo
 dirs = ["ndv"]
 deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
 pins = []
-deployed = ""
+deployed = "599aff72294b6fec254cf29ad9a9cd817f72e0cd"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "pymmcore-widgets"
@@ -72,7 +77,8 @@ role = "Micro-Manager widgets (fork) that pymmcore-gui installs from a sibling f
 dirs = ["pymmcore-widgets"]
 deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
 pins = []
-deployed = ""
+deployed = "6c95e6c639c29ff237f5b6c00f82721dd10bd9b1"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "peach-pit-plugin"
@@ -84,7 +90,8 @@ role = "Optional pymmcore-gui plugin, installed with the plugins extra."
 dirs = ["peach-pit-plugin"]
 deploy = "Sibling checkout on the rig."
 pins = []
-deployed = ""
+deployed = "07c8e8c681dc4877f377a295051492384fd64a99"
+deployed_read = "2026-12-21"
 
 # --- process ---------------------------------------------------------------------------
 
@@ -98,7 +105,8 @@ role = "The library: receiver, live lane, GPU supervisor for PetaKit5D, and the 
 dirs = ["opym_local", "opym"]
 deploy = "Editable install in bioimaging's venv. Pull it together with bioimaging and restart the opym-* units; never one alone."
 pins = []
-deployed = ""
+deployed = "4f26b1adf55976d3c089cf2744e5805915a318ff"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "bioimaging"
@@ -110,7 +118,8 @@ role = "The services around opym (backfill, PSF tools, storage triage, systemd u
 dirs = ["bioimaging"]
 deploy = "The units run from the checkout. Pull it together with opym and restart the units; never one alone."
 pins = []
-deployed = ""
+deployed = "4db45ece6065a7789af224a283c31b9e7870dbb7"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "omw-torch"
@@ -136,7 +145,8 @@ role = "Cell detection, tracking, SAM segmentation, meshing, the live quality ch
 dirs = ["CORE", "core"]
 deploy = "Runs from its checkout and its own venv; the live quality check is the unit opym-live-qc in bioimaging/deploy."
 pins = ["pyproject.toml", "seglab/pyproject.toml"]
-deployed = ""
+deployed = "5272972607d094c0f1f16dc5c4b1ac68aa585fc4"
+deployed_read = "2026-12-21"
 
 # --- browse ----------------------------------------------------------------------------
 
@@ -150,7 +160,8 @@ role = "Status grid and MIP movie browser, with links that open a dataset in a v
 dirs = ["opym-dashboard"]
 deploy = "A user unit that starts with uv run, which re-syncs on start; restart it after a pull."
 pins = ["pyproject.toml"]
-deployed = ""
+deployed = "cf2ec141d8fb47ae4f99de3296ddbb9318425960"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "opym-viewer"
@@ -162,7 +173,8 @@ role = "Processed datasets in 3D in the browser, opened from the dashboard; runs
 dirs = ["opym-viewer"]
 deploy = "A user unit; its venv is built from deploy/requirements-venv.txt."
 pins = ["pyproject.toml", "deploy/requirements-venv.txt"]
-deployed = ""
+deployed = "e8df7eea7c287dcd4f46f7e5439384edc33c5267"
+deployed_read = "2026-12-21"
 
 # --- view ------------------------------------------------------------------------------
 
@@ -176,7 +188,8 @@ role = "The opym: link handler, the napari runtime and the ChimeraX launcher on 
 dirs = ["argus-desktop"]
 deploy = "./deploy from a clean main copies it to the shared install; runtime/build rebuilds the napari runtime."
 pins = ["runtime/build"]
-deployed = ""
+deployed = "d0ed57848cc34f9cc8ff25ddc611f0ac3ab14600"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "naparym-live"
@@ -188,7 +201,8 @@ role = "One live napari view of the running acquisition, shown in every user's d
 dirs = ["naparym-live"]
 deploy = "A host unit plus a per-user client, installed by its deploy/ scripts."
 pins = ["pyproject.toml"]
-deployed = ""
+deployed = "e7ad74b2d7b8035a3e698117c54aa657e8fc02c1"
+deployed_read = "2026-12-21"
 
 [[repo]]
 name = "chimerax-ngff"
@@ -212,7 +226,8 @@ role = "ChimeraX tool for crops, movies and filmstrips of one cell, replayed fro
 dirs = ["cell-cinema"]
 deploy = "./deploy from a clean main installs the wheel into the shared ChimeraX and the opym wheel it pins."
 pins = ["pyproject.toml"]
-deployed = ""
+deployed = "e8a14630ba754e72341c3bee44f7ee8a99687bff"
+deployed_read = "2026-12-21"
 
 # --- store -----------------------------------------------------------------------------
 

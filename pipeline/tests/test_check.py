@@ -154,6 +154,20 @@ def test_no_drift_when_every_pin_is_the_hub_head(workspace):
     assert check.drift(check.check(manifest, root)) == []
 
 
+def test_checkouts_are_found_across_several_workspaces(workspace, tmp_path):
+    root, (*_, last) = workspace
+    other = tmp_path / "elsewhere"
+    _commit(other / "far", {"pyproject.toml": f'opym = {{ rev = "{last}" }}\n'})
+    manifest = _manifest(
+        _entry("hub", [], dirs=["hub_local"]), _entry("far", ["pyproject.toml"])
+    )
+
+    assert check.check(manifest, root)[1].problem == "no checkout"
+    found = check.check(manifest, [root, other])[1]
+    assert found.checkout == str(other / "far")
+    assert found.pins[0].behind == 0
+
+
 def test_ref_reads_the_committed_file_not_the_working_tree(workspace):
     root, (first, _, last) = workspace
     repo = root / "one"
@@ -266,6 +280,7 @@ def test_the_repo_manifest_is_valid_and_public_safe():
         ({"visibility": "secret"}, "visibility"),
         ({"dirs": []}, "dirs is empty"),
         ({"deployed": "abc1234"}, "full commit hash"),
+        ({"deployed_read": "last week"}, "YYYY-MM-DD"),
     ],
 )
 def test_manifest_validation_names_the_fault(tmp_path, change, message):

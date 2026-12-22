@@ -1,9 +1,17 @@
 # The OPM pipeline: map and umbrella
 
-This folder is the one place for facts that belong to the pipeline as a whole and to no single repo:
-which repos there are and what each is for ([manifest.toml](manifest.toml)), whether they still agree with
-each other ([check.py](check.py)), and in what order a change that crosses repos is deployed
-([deploy-order.md](deploy-order.md)). It holds no pipeline code and the services do not import it.
+This folder is the one place for facts that belong to the pipeline as a whole and to no single repo. It holds
+no pipeline code and the services do not import it.
+
+| Page | What it answers |
+| --- | --- |
+| This page | What the pipeline is, and which repo to open for a change |
+| [repos.md](repos.md) | What each repo is, runs, reads, writes and depends on |
+| [interfaces.md](interfaces.md) | Every hand-off between repos, and which module owns its format |
+| [machines.md](machines.md) | What is checked out and running on the microscope PC and on Argus |
+| [deploy-order.md](deploy-order.md) | The order of a deploy that crosses repos |
+| [manifest.toml](manifest.toml) | The same facts as data: one entry per repo, with its pins and deployed commit |
+| [check.py](check.py) | Whether the repos still agree: the pins, measured against opym |
 
 bioimaging was chosen as the umbrella on 2026-12-21. The code was already unified one level down: opym is
 the single source of the shared formats, and every other repo imports them instead of keeping a copy.
@@ -69,9 +77,9 @@ in the manifest but are not stages.
 [manifest.toml](manifest.toml) has one entry per repo: its stage, where it runs, how a merged change reaches
 production, the files in which it pins opym, and the commit in production.
 
-`deployed` is empty until someone reads the commit on the machine and records it. From then on, whoever
-deploys a repo sets its `deployed` in the same change that records the deploy. An empty value means
-"not recorded", never "not deployed". The file is public: it holds no network addresses, ports, user names or
+`deployed` was first filled from a read-only inventory of both machines on 2026-12-21
+([machines.md](machines.md) says what each value rests on). From then on, whoever deploys a repo sets its
+`deployed` in the same change that records the deploy. An empty value means "not recorded", never "not deployed". The file is public: it holds no network addresses, ports, user names or
 credential paths, and a test keeps it that way.
 
 ## The check
@@ -81,9 +89,10 @@ python3 pipeline/check.py                    # each checkout as it stands
 python3 pipeline/check.py --ref origin/main  # what each repo's main says (fetch first)
 python3 pipeline/check.py --strict           # exit 1 when the pins have drifted
 python3 pipeline/check.py --json
+python3 pipeline/check.py --workspace ~/projects/science --workspace ~/projects/infra
 ```
 
-It finds each repo's checkout beside this one (`--workspace` names another folder), reads the pin files named in
+It finds each repo's checkout beside this one (`--workspace` names another folder, and may repeat), reads the pin files named in
 the manifest, and counts how many commits each pin is behind opym's head. It only reads, uses the standard
 library alone and needs no virtual environment, so it is safe from any checkout: use the system `python3`,
 never `uv run` (in the production checkout `uv run` re-syncs the production `.venv`).

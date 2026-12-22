@@ -1,10 +1,14 @@
 # bioimaging
 
-GPU-accelerated processing pipeline for light-sheet microscopy acquisitions
-(OME-TIFF or Zarr → deskew/rotate/deconvolve via PetaKit5D/MATLAB → OME-TIFF
-and OME-Zarr), with a napari-based GUI front end, PSF measurement tools, a
-backfill service that processes every acquisition it finds, and a live lane
-that processes each timepoint while an acquisition is still running.
+Two things live here.
+
+- **The services layer of the OPM light-sheet pipeline on Argus.** The backfill service that takes every
+  acquisition it finds through deskew, deconvolution (PetaKit5D on MATLAB), MIP movies and viewer export; the once
+  roll; PSF measurement tools; storage triage; and the systemd units the pipeline runs as. The processing library
+  itself, the receivers and the live lane are [opym](https://github.com/bscott711/opym).
+- **The umbrella of the whole pipeline**, in [`pipeline/`](pipeline/README.md): the map of every repo from the
+  microscope to the viewers, how they hand work to each other, what runs on which machine, the order of a deploy
+  that crosses repos, and a check that the repos still agree. Start there to find your way around.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what changed in each release.
 
@@ -521,6 +525,7 @@ python -m psf_tools.synthetic_psf_bands --fit fit.json --zern-scaling opd --out-
 
 ## Repo layout
 
+- `pipeline/` — the umbrella of the whole pipeline: map, per-repo reference, hand-offs, machines, deploy order, manifest and the pin check (`pipeline/README.md`). No service imports it.
 - `run_backfill_cli.py` — entry point
 - `psf_tools/` — PSF measurement, channel/fluorophore detection, decon trial tooling, per-band synthetic PSFs (see above)
 - `backfill/` — the backfill pipeline: triage, crop, deskew tickets, MIP movies, viewer export

@@ -15,6 +15,7 @@ Python 3.11+ and never needs (or touches) a project's virtual environment:
 
 ``--ref`` reads the last fetched state of that ref; fetch the repos first if it
 matters. A repo with no checkout in the workspace is reported, not an error.
+``--workspace`` may be given several times when the checkouts sit in more than one folder.
 """
 
 from __future__ import annotations
@@ -109,6 +110,9 @@ def load_manifest(path: Path) -> dict:
             raise ManifestError(
                 f"{path}: {label}: deployed must be a full commit hash or empty"
             )
+        read = repo.get("deployed_read", "")
+        if read and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", read):
+            raise ManifestError(f"{path}: {label}: deployed_read must be YYYY-MM-DD")
     hub = manifest.get("hub", {}).get("name")
     if hub not in seen:
         raise ManifestError(f"{path}: [hub] name {hub!r} is not a listed repo")
@@ -141,11 +145,12 @@ def _git(checkout: Path, *args: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _find_checkout(workspace: Path, dirs: list[str]) -> Path | None:
-    for name in dirs:
-        candidate = workspace / name
-        if (candidate / ".git").exists():
-            return candidate
+def _find_checkout(workspaces: list[Path], dirs: list[str]) -> Path | None:
+    for workspace in workspaces:
+        for name in dirs:
+            candidate = workspace / name
+            if (candidate / ".git").exists():
+                return candidate
     return None
 
 
@@ -158,11 +163,17 @@ def _read_file(checkout: Path, rel: str, ref: str | None) -> str | None:
         return None
 
 
-def check(manifest: dict, workspace: Path, ref: str | None = None) -> list[RepoReport]:
-    """One report per repo of the manifest, in manifest order."""
+def check(
+    manifest: dict, workspace: Path | list[Path], ref: str | None = None
+) -> list[RepoReport]:
+    """One report per repo of the manifest, in manifest order.
+
+    ``workspace`` is the folder that holds the checkouts, or several, searched in order.
+    """
+    workspaces = [workspace] if isinstance(workspace, Path) else list(workspace)
     hub_name = manifest["hub"]["name"]
     hub_entry = next(r for r in manifest["repo"] if r["name"] == hub_name)
-    hub_checkout = _find_checkout(workspace, hub_entry["dirs"])
+    hub_checkout = _find_checkout(workspaces, hub_entry["dirs"])
     hub_ref = ref or "HEAD"
     hub_head = _git(hub_checkout, "rev-parse", hub_ref) if hub_checkout else None
 
@@ -172,7 +183,7 @@ def check(manifest: dict, workspace: Path, ref: str | None = None) -> list[RepoR
             name=repo["name"], stage=repo["stage"], deployed=repo["deployed"]
         )
         reports.append(report)
-        checkout = _find_checkout(workspace, repo["dirs"])
+        checkout = _find_checkout(workspaces, repo["dirs"])
         if checkout is None:
             report.problem = "no checkout"
             continue
@@ -263,8 +274,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--workspace",
         type=Path,
-        default=here.parent.parent,
-        help="folder that holds the checkouts (default: the folder holding this repo)",
+        action="append",
+        help="folder that holds the checkouts; repeat it for several, searched in order "
+        "(default: the folder holding this repo)",
     )
     parser.add_argument(
         "--ref",
@@ -281,7 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, tomllib.TOMLDecodeError, ManifestError) as exc:
         print(f"check: {exc}", file=sys.stderr)
         return 2
-    reports = check(manifest, args.workspace, args.ref)
+    workspaces = args.workspace or [here.parent.parent]
+    reports = check(manifest, workspaces, args.ref)
     problems = drift(reports)
     if args.json:
         payload = {"repos": [asdict(r) for r in reports], "drift": problems}
@@ -296,9 +309,8 @@ def main(argv: list[str] | None = None) -> int:
             print("No drift: every pin is the same commit and none is behind.")
         missing = [r.name for r in reports if r.problem == "no checkout"]
         if missing:
-            print(
-                f"Not checked (no checkout in {args.workspace}): {', '.join(missing)}"
-            )
+            where = ", ".join(str(w) for w in workspaces)
+            print(f"Not checked (no checkout in {where}): {', '.join(missing)}")
     return 1 if args.strict and problems else 0
 
 

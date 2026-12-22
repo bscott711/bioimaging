@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `pipeline/`: bioimaging is the umbrella of the OPM pipeline (decided 2026-12-21). The map of every repo
+  (`README.md`), a per-repo reference (`repos.md`), every hand-off between repos (`interfaces.md`), what runs on
+  the microscope PC and on Argus (`machines.md`, from a read-only inventory of 2026-12-21), the cross-repo deploy
+  order (`deploy-order.md`), a manifest of the repos with their opym pin files and deployed commits
+  (`manifest.toml`), and `check.py`, which reports how far each pin is behind opym (standard library only; tests
+  in `pipeline/tests`, run in CI). No service code changed.
+
 ### Docs
 - 2026-11 review: `docs/review/2026-11-review.md`, `docs/ROADMAP.md`; `CLAUDE.md` rewritten; README test command and paths corrected.
 
