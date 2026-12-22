@@ -1,0 +1,255 @@
+# The repos of the OPM pipeline: what each is for, where it runs, how it is deployed,
+# and where it pins opym. Read by pipeline/check.py; the map for people is pipeline/README.md.
+#
+# Fields of a [[repo]]:
+#   name        short name used in reports
+#   github      owner/name on GitHub
+#   visibility  "public" or "private"
+#   stage       acquire | process | analyse | browse | view | store | tooling | retired
+#   runs_on     where the deployed copy runs
+#   role        one line
+#   dirs        folder names a checkout may have beside this repo, most usual first
+#   deploy      how a merged change reaches production (the steps are in that repo)
+#   pins        files in that repo that pin opym by commit (empty: it does not pin opym)
+#   deployed    the commit in production, "" while nobody has recorded it. Set it in the
+#               same PR or commit that records a deploy; never guess it.
+#
+# This file is public. It holds no network addresses, ports, user names or credential paths.
+
+schema = 1
+updated = "2026-12-21"
+
+# The repo every pin points at, and the branch its head is read from.
+[hub]
+name = "opym"
+branch = "main"
+
+# --- acquire ---------------------------------------------------------------------------
+
+[[repo]]
+name = "pymmcore-gui"
+github = "bscott711/pymmcore-gui"
+visibility = "public"
+stage = "acquire"
+runs_on = "rig PC (Windows)"
+role = "Microscope control for the OPM rig; streams frames and sends the backfill to Argus. A fork that no longer merges upstream."
+dirs = ["pymmcore-gui"]
+deploy = "The rig's launcher pulls the branch rig-deploy at every launch; nothing reaches the rig without the user's word."
+pins = ["pyproject.toml"]
+deployed = ""
+
+[[repo]]
+name = "CRISPy"
+github = "bscott711/CRISPy"
+visibility = "public"
+stage = "acquire"
+runs_on = "rig PC (Windows)"
+role = "ASI CRISP autofocus library that pymmcore-gui installs from a sibling folder."
+dirs = ["CRISPy"]
+deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "ndv"
+github = "bscott711/ndv"
+visibility = "public"
+stage = "acquire"
+runs_on = "rig PC (Windows)"
+role = "Image viewer library (fork) that pymmcore-gui installs from a sibling folder."
+dirs = ["ndv"]
+deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "pymmcore-widgets"
+github = "bscott711/pymmcore-widgets"
+visibility = "public"
+stage = "acquire"
+runs_on = "rig PC (Windows)"
+role = "Micro-Manager widgets (fork) that pymmcore-gui installs from a sibling folder."
+dirs = ["pymmcore-widgets"]
+deploy = "Sibling checkout on the rig; the commit CI uses is in pymmcore-gui .github/siblings.txt."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "peach-pit-plugin"
+github = "bscott711/peach-pit-plugin"
+visibility = "private"
+stage = "acquire"
+runs_on = "rig PC (Windows)"
+role = "Optional pymmcore-gui plugin, installed with the plugins extra."
+dirs = ["peach-pit-plugin"]
+deploy = "Sibling checkout on the rig."
+pins = []
+deployed = ""
+
+# --- process ---------------------------------------------------------------------------
+
+[[repo]]
+name = "opym"
+github = "bscott711/opym"
+visibility = "public"
+stage = "process"
+runs_on = "Argus"
+role = "The library: receiver, live lane, GPU supervisor for PetaKit5D, and the shared formats every other repo imports."
+dirs = ["opym_local", "opym"]
+deploy = "Editable install in bioimaging's venv. Pull it together with bioimaging and restart the opym-* units; never one alone."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "bioimaging"
+github = "bscott711/bioimaging"
+visibility = "public"
+stage = "process"
+runs_on = "Argus"
+role = "The services around opym (backfill, PSF tools, storage triage, systemd units) and this umbrella (pipeline/)."
+dirs = ["bioimaging"]
+deploy = "The units run from the checkout. Pull it together with opym and restart the units; never one alone."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "omw-torch"
+github = "bscott711/omw-torch"
+visibility = "private"
+stage = "process"
+runs_on = "Argus"
+role = "PetaKit5D's OMW deconvolution on torch. GPL, so opym (MIT) does not import it; a process that wants both loads both."
+dirs = ["omw-torch"]
+deploy = "Installed by the process that injects it into opym."
+pins = []
+deployed = ""
+
+# --- analyse ---------------------------------------------------------------------------
+
+[[repo]]
+name = "CORE"
+github = "bscott711/CORE"
+visibility = "private"
+stage = "analyse"
+runs_on = "Argus"
+role = "Cell detection, tracking, SAM segmentation, meshing, the live quality check and the SAM and truth-plane editors."
+dirs = ["CORE", "core"]
+deploy = "Runs from its checkout and its own venv; the live quality check is the unit opym-live-qc in bioimaging/deploy."
+pins = ["pyproject.toml", "seglab/pyproject.toml"]
+deployed = ""
+
+# --- browse ----------------------------------------------------------------------------
+
+[[repo]]
+name = "opym-dashboard"
+github = "bscott711/opym-dashboard"
+visibility = "private"
+stage = "browse"
+runs_on = "Argus"
+role = "Status grid and MIP movie browser, with links that open a dataset in a viewer."
+dirs = ["opym-dashboard"]
+deploy = "A user unit that starts with uv run, which re-syncs on start; restart it after a pull."
+pins = ["pyproject.toml"]
+deployed = ""
+
+[[repo]]
+name = "opym-viewer"
+github = "bscott711/opym-viewer"
+visibility = "private"
+stage = "browse"
+runs_on = "Argus"
+role = "Processed datasets in 3D in the browser, opened from the dashboard; runs under ParaView's pvpython."
+dirs = ["opym-viewer"]
+deploy = "A user unit; its venv is built from deploy/requirements-venv.txt."
+pins = ["pyproject.toml", "deploy/requirements-venv.txt"]
+deployed = ""
+
+# --- view ------------------------------------------------------------------------------
+
+[[repo]]
+name = "argus-desktop"
+github = "bscott711/argus-desktop"
+visibility = "private"
+stage = "view"
+runs_on = "Argus desktops"
+role = "The opym: link handler, the napari runtime and the ChimeraX launcher on each user's desktop."
+dirs = ["argus-desktop"]
+deploy = "./deploy from a clean main copies it to the shared install; runtime/build rebuilds the napari runtime."
+pins = ["runtime/build"]
+deployed = ""
+
+[[repo]]
+name = "naparym-live"
+github = "bscott711/naparym-live"
+visibility = "private"
+stage = "view"
+runs_on = "Argus desktops"
+role = "One live napari view of the running acquisition, shown in every user's desktop."
+dirs = ["naparym-live"]
+deploy = "A host unit plus a per-user client, installed by its deploy/ scripts."
+pins = ["pyproject.toml"]
+deployed = ""
+
+[[repo]]
+name = "chimerax-ngff"
+github = "bscott711/chimerax-ngff"
+visibility = "public"
+stage = "view"
+runs_on = "shared ChimeraX"
+role = "ChimeraX reader for OME-Zarr, from a folder or from S3."
+dirs = ["chimerax-ngff"]
+deploy = "A wheel installed into the shared ChimeraX, with opym installed beside it as a wheel with --no-deps."
+pins = ["pyproject.toml"]
+deployed = ""
+
+[[repo]]
+name = "cell-cinema"
+github = "bscott711/cell-cinema"
+visibility = "private"
+stage = "view"
+runs_on = "shared ChimeraX"
+role = "ChimeraX tool for crops, movies and filmstrips of one cell, replayed from a recipe."
+dirs = ["cell-cinema"]
+deploy = "./deploy from a clean main installs the wheel into the shared ChimeraX and the opym wheel it pins."
+pins = ["pyproject.toml"]
+deployed = ""
+
+# --- store -----------------------------------------------------------------------------
+
+[[repo]]
+name = "endor-s3"
+github = "bscott711/endor-s3"
+visibility = "private"
+stage = "store"
+runs_on = "Endor"
+role = "Desired state of the S3 storage the viewers read from: policies, and the read-only reader the viewers use."
+dirs = ["endor-s3"]
+deploy = "plan, then apply, by hand; apply is idempotent."
+pins = []
+deployed = ""
+
+# --- not stages ------------------------------------------------------------------------
+
+[[repo]]
+name = "claude-brain"
+github = "bscott711/claude-brain"
+visibility = "private"
+stage = "tooling"
+runs_on = "every workstation"
+role = "The Claude Code setup shared by all projects. It shapes how work is done, not what the pipeline does."
+dirs = ["claude-brain"]
+deploy = "install.sh on each machine."
+pins = []
+deployed = ""
+
+[[repo]]
+name = "channelaligner"
+github = "bscott711/channelaligner"
+visibility = "private"
+stage = "retired"
+runs_on = "nowhere"
+role = "Replaced by opym.align on 2026-12-07. Kept for history; its pin is not checked."
+dirs = ["channelaligner"]
+deploy = "None."
+pins = []
+deployed = ""
