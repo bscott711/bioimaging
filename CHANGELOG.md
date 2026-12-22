@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- README, `CLAUDE.md` and the package description say what this repo is now: the services layer of the OPM
+  pipeline on Argus, no longer "a napari-based GUI front end" (retired 2026-11-06). Cross-repo facts live in the
+  pipeline's umbrella repo, `bscott711/opm-pipeline`. No code changed.
+
 ### Docs
 - 2026-11 review: `docs/review/2026-11-review.md`, `docs/ROADMAP.md`; `CLAUDE.md` rewritten; README test command and paths corrected.
 

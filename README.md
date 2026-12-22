@@ -1,10 +1,13 @@
 # bioimaging
 
-GPU-accelerated processing pipeline for light-sheet microscopy acquisitions
-(OME-TIFF or Zarr → deskew/rotate/deconvolve via PetaKit5D/MATLAB → OME-TIFF
-and OME-Zarr), with a napari-based GUI front end, PSF measurement tools, a
-backfill service that processes every acquisition it finds, and a live lane
-that processes each timepoint while an acquisition is still running.
+The services layer of the OPM light-sheet pipeline on Argus: the backfill service that takes every acquisition
+it finds through deskew, deconvolution (PetaKit5D on MATLAB), MIP movies and viewer export; the once roll; PSF
+measurement tools; storage triage; and the systemd units the pipeline runs as. The processing library itself,
+the receivers and the live lane are [opym](https://github.com/bscott711/opym).
+
+This repo is one stage of the pipeline, not the whole of it. The map of every repo from the microscope to the
+viewers, how they hand work to each other and the order of a deploy that crosses repos are kept in the
+pipeline's umbrella repo, `bscott711/opm-pipeline` (private).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what changed in each release.
 

@@ -1,7 +1,7 @@
 [project]
 name = "bioimaging"
 version = "0.3.0"
-description = "Add your description here"
+description = "Services layer of the OPM light-sheet pipeline on Argus: backfill, once roll, PSF tools, storage triage and the units."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
