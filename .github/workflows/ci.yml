@@ -1,9 +1,8 @@
 name: CI
 
-# Lint, and the tests of pipeline/check.py. The service tests (tests/) are not run here:
-# they need `matlabengine` (a local MATLAB install), CUDA torch and an editable sibling
-# checkout of opym (`../opym_local`), none of which a hosted runner has, so they stay local.
-# pipeline/tests needs only git and the standard library.
+# Lint only. The tests are not run here: they need `matlabengine` (a local MATLAB
+# install), CUDA torch and an editable sibling checkout of opym (`../opym_local`),
+# none of which a hosted runner has, so the tests stay local.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -40,12 +39,3 @@ jobs:
             BASE=$(git hash-object -t tree /dev/null)
           # .github/scripts/lint_changed.py is a copy of claude-brain templates/ci/lint_changed.py
           python3 .github/scripts/lint_changed.py --base "$BASE" --ruff "uvx $RUFF"
-
-  pipeline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-      - name: Tests of the pipeline check
-        run: uvx --python 3.12 pytest pipeline/tests -q -p no:cacheprovider

@@ -16,12 +16,9 @@ CLAUDE.md covers the receiver, live lane and GPU supervisor. Read [README.md](RE
 
 ## Layout (`~/projects/science/bioimaging`)
 
-- `pipeline/`: the umbrella of the whole OPM pipeline (decided 2026-12-21). `README.md` the map, `repos.md` each repo,
-  `interfaces.md` every hand-off between repos, `machines.md` what runs where, `deploy-order.md`, `manifest.toml` (one
-  entry per repo, with its opym pin files and deployed commit) and `check.py` (pin drift; standard library only, run it
-  with the system `python3`, never `uv run`). Read it first for anything that crosses repos; set `deployed` in the
-  manifest when a deploy is recorded. `pipeline/` is public and meant to be read by anyone: no addresses, ports, user
-  names or credential paths in it. Its tests (`pipeline/tests`, 19) need only git and the standard library.
+- This repo is one stage. Anything that crosses repos (the map, every hand-off, what runs on which machine, the
+  deploy order, each repo's opym pin and deployed commit) is in the umbrella repo `bscott711/opm-pipeline`; read it
+  first for such work, and record a deploy of this repo in its `manifest.toml`.
 - `backfill/`: `cli.py` discovery, pool, watch loop, ticket collection; `pipeline.py` staging, tickets, admission,
   outputs; `viewer_export.py`, `mip_movie.py`, `live_index.py`, `log.py`; `storage_triage/` (read-only suggestions,
   rules in `docs/STORAGE_TRIAGE_RULES.md`).

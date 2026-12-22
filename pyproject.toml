@@ -1,7 +1,7 @@
 [project]
 name = "bioimaging"
 version = "0.3.0"
-description = "Services layer of the OPM light-sheet pipeline on Argus (backfill, PSF tools, units) and the pipeline's umbrella docs."
+description = "Services layer of the OPM light-sheet pipeline on Argus: backfill, once roll, PSF tools, storage triage and the units."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -46,8 +46,7 @@ torchvision = [{ index = "pytorch-cuda" }]
 opym = { path = "../opym_local", editable = true }
 
 [tool.pytest.ini_options]
-# pipeline/tests needs only git and the standard library; tests/conftest.py does not apply to it.
-testpaths = ["tests", "pipeline/tests"]
+testpaths = ["tests"]
 markers = ["gpu: needs a GPU (deselect with -m 'not gpu')"]
 # Belt and braces: probes and scratch scripts must never be collected.
 norecursedirs = ["scripts", "scratch", "matlab_legacy", "data", ".venv"]
