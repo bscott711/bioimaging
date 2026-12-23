@@ -108,7 +108,7 @@ def _reference_normalize(stack):
 
 
 def test_time_floor_removes_static_background_keeps_moving_object(monkeypatch):
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     stack, mask = _floor_stack(24)
     out = normalize_for_video(stack).astype(np.float32)
     anymask = mask.any(axis=0)
@@ -125,31 +125,60 @@ def test_time_floor_removes_static_background_keeps_moving_object(monkeypatch):
 def test_time_floor_short_stack_is_production_rule(monkeypatch):
     from backfill.mip_movie import TIME_FLOOR_MIN_T
 
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     short, _ = _floor_stack(TIME_FLOOR_MIN_T - 1)
     assert np.array_equal(normalize_for_video(short), _reference_normalize(short))
     full, _ = _floor_stack(TIME_FLOOR_MIN_T)
     assert not np.array_equal(normalize_for_video(full), _reference_normalize(full))
 
 
-@pytest.mark.parametrize("value", ["0", "false", "OFF", "no"])
+_OFF_VALUES = ["0", "false", "OFF", "no", "", "  ", "2", "maybe"]
+_ON_VALUES = ["1", "true", "on", "yes", "TRUE", " On ", "yes\n"]
+
+
+@pytest.mark.parametrize("value", _OFF_VALUES)
 def test_time_floor_off_switch_is_production_rule(monkeypatch, value):
     stack, _ = _floor_stack(24)
     monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", value)
     assert np.array_equal(normalize_for_video(stack), _reference_normalize(stack))
 
 
-def test_time_floor_on_values_differ_from_production_rule(monkeypatch):
+@pytest.mark.parametrize("value", _ON_VALUES)
+def test_time_floor_on_values_differ_from_production_rule(monkeypatch, value):
     stack, _ = _floor_stack(24)
     ref = _reference_normalize(stack)
-    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", value)
     assert not np.array_equal(normalize_for_video(stack), ref)
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR")
-    assert not np.array_equal(normalize_for_video(stack), ref)
+
+
+def test_time_floor_default_off_is_production_rule(monkeypatch, capsys):
+    import backfill.mip_movie as mm
+
+    def _boom(*a, **k):
+        raise AssertionError("time_floor_map called with the floor off")
+
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setattr(mm, "time_floor_map", _boom)
+    for stack in (_floor_stack(24)[0], _channel_stack(60)):
+        assert np.array_equal(normalize_for_video(stack), _reference_normalize(stack))
+    assert capsys.readouterr().out == ""
+
+
+def test_time_floor_enabled_rows(monkeypatch):
+    from backfill.mip_movie import time_floor_enabled
+
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    assert time_floor_enabled() is False
+    for value in _OFF_VALUES:
+        monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", value)
+        assert time_floor_enabled() is False, value
+    for value in _ON_VALUES:
+        monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", value)
+        assert time_floor_enabled() is True, value
 
 
 def test_time_floor_leaves_single_frames_alone(monkeypatch):
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     stack, _ = _floor_stack(24)
     frame = stack[3]
     assert np.array_equal(normalize_for_video(frame), _reference_normalize(frame))
@@ -187,7 +216,7 @@ def _channel_stack(peak, seed=0, t_len=24):
 
 
 def test_time_floor_per_channel_dim_gets_floor_bright_keeps_production(monkeypatch):
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     dim = _channel_stack(60)
     bright = _channel_stack(240)
     assert np.array_equal(normalize_for_video(bright), _reference_normalize(bright))
@@ -208,7 +237,7 @@ def test_time_floor_ratio_rows():
 
 
 def test_time_floor_decision_is_logged(monkeypatch, capsys):
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     dim = _channel_stack(60)
     bright = _channel_stack(240)
     normalize_for_video(dim)
@@ -261,7 +290,7 @@ def _step_stack(t_len=30, n_low=4, factor_bg=0.7, factor_obj=0.8, seed=3):
 
 
 def test_time_floor_level_step_does_not_over_subtract(monkeypatch, capsys):
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     stack, mask, core = _step_stack()
     out = normalize_for_video(stack)
     assert "time floor applied" in capsys.readouterr().out
@@ -281,7 +310,7 @@ def test_time_floor_level_step_does_not_over_subtract(monkeypatch, capsys):
 def test_time_floor_stable_stack_is_unscaled(monkeypatch, capsys):
     from backfill.mip_movie import time_floor_scales
 
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     stack, _ = _floor_stack(24)
     scales = time_floor_scales(stack, time_floor_map(stack))
     assert np.array_equal(scales, np.ones(24, dtype=np.float32))
@@ -297,7 +326,7 @@ def test_time_floor_stable_stack_is_unscaled(monkeypatch, capsys):
 def test_time_floor_scales_rows(monkeypatch, capsys):
     from backfill.mip_movie import time_floor_scales
 
-    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
     stack, _, _ = _step_stack()
     scales = time_floor_scales(stack, time_floor_map(stack))
     assert scales.dtype == np.float32

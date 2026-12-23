@@ -103,9 +103,10 @@ def load_channel_stack(files: list[tuple[int, Path]]) -> np.ndarray:
 
 
 def time_floor_enabled() -> bool:
-    """On unless `OPYM_MIP_TIME_FLOOR` is `0`, `false`, `off` or `no` (case-insensitive)."""
+    """Off unless `OPYM_MIP_TIME_FLOOR` is `1`, `true`, `on` or `yes`
+    (case-insensitive, surrounding whitespace ignored)."""
     value = os.environ.get(TIME_FLOOR_ENV, "")
-    return value.strip().lower() not in {"0", "false", "off", "no"}
+    return value.strip().lower() in {"1", "true", "on", "yes"}
 
 
 def time_floor_map(
@@ -236,15 +237,15 @@ def normalize_for_video(
     across the whole T-stack (not per-frame), so brightness doesn't flicker
     frame-to-frame during playback.
 
-    Time floor: a (T, Y, X) stack of at least `TIME_FLOOR_MIN_T` timepoints
-    may first have its per-pixel 10th percentile over time subtracted (clipped
+    Time floor (opt-in): when enabled, a (T, Y, X) stack of at least
+    `TIME_FLOOR_MIN_T` timepoints may first have its per-pixel 10th percentile over time subtracted (clipped
     at 0), which removes the static background floor that a single black point
     leaves (investigation candidate E2a). It is applied only when the median
     floor over the production white (99.8th percentile of the raw stack) is at
     least `TIME_FLOOR_MIN_RATIO`; the decision is one per stack (channel),
     never per frame, and is printed. Other stacks, shorter stacks and single
-    frames keep the plain stretch. `OPYM_MIP_TIME_FLOOR=0` (or `false`, `off`,
-    `no`) turns it off. Display only. Known cost: signal that does not move
+    frames keep the plain stretch. The floor is off by default and applied only
+    when `OPYM_MIP_TIME_FLOOR` is `1`, `true`, `on` or `yes`. Display only. Known cost: signal that does not move
     during the series is partly subtracted. Frames whose background level is
     more than 5 % below the series' median level get a proportionally smaller
     floor (`time_floor_scales`), so a drop in level is not over-subtracted;
@@ -252,7 +253,7 @@ def normalize_for_video(
     """
     lo, hi = np.percentile(stack, [low_pct, high_pct])
     applied = False
-    if stack.ndim == 3 and stack.shape[0] >= TIME_FLOOR_MIN_T and time_floor_enabled():
+    if time_floor_enabled() and stack.ndim == 3 and stack.shape[0] >= TIME_FLOOR_MIN_T:
         floor = time_floor_map(stack)
         ratio = time_floor_ratio(floor, float(hi))
         applied = ratio >= TIME_FLOOR_MIN_RATIO
