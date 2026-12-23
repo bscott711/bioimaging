@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - MIP movies and posters subtract the per-pixel 10th percentile over time before the 8-bit mapping (stacks of at least 20
   timepoints; display only). Switch off with `OPYM_MIP_TIME_FLOOR=0`.
+  Frames whose level falls more than 5 % below the series' main level get a proportionally smaller floor,
+  so a drop in level is not over-subtracted.
   The floor is applied per channel only where its median over the production white is at least 0.11 (decided once per
   movie, printed in the log); other channels keep the old rule.
 
