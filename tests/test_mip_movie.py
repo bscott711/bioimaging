@@ -16,6 +16,9 @@ from backfill.mip_movie import (
     _channel_color,
     load_channel_stack,
     normalize_for_video,
+    subtract_time_floor,
+    time_floor_map,
+    time_floor_ratio,
     write_composite,
 )
 
@@ -92,7 +95,7 @@ def _floor_stack(t_len, seed=0):
         frame = ramp + rng.integers(0, 4, size=(ny, nx))
         y0 = (t % 5) * 9
         x0 = (t // 5) * 12 + (t % 5)
-        frame[y0 : y0 + 8, x0 : x0 + 8] += 2000
+        frame[y0 : y0 + 8, x0 : x0 + 8] += 1000
         mask[t, y0 : y0 + 8, x0 : x0 + 8] = True
         stack[t] = frame.astype(np.uint16)
     return stack, mask
@@ -164,3 +167,69 @@ def test_subtract_time_floor_blocks_match_one_call():
     assert out.dtype == np.float32
     assert np.allclose(out, expected, atol=1e-3)
     assert np.array_equal(stack, before)
+
+
+def _channel_stack(peak, seed=0, t_len=24):
+    """Same static background (about 15 counts + noise, zero border) for every
+    channel; a 16x16 object (more than 0.2 % of the pixels) moves every frame
+    and sets the white at about `peak`."""
+    rng = np.random.default_rng(seed)
+    ny, nx = 48, 64
+    stack = np.zeros((t_len, ny, nx), dtype=np.uint16)
+    for t in range(t_len):
+        frame = np.zeros((ny, nx), dtype=np.float32)
+        frame[2:-2, 2:-2] = 15 + rng.integers(0, 3, size=(ny - 4, nx - 4))
+        y0 = 4 + (t % 5) * 7
+        x0 = 4 + (t // 5) * 10
+        frame[y0 : y0 + 16, x0 : x0 + 16] = peak
+        stack[t] = frame.astype(np.uint16)
+    return stack
+
+
+def test_time_floor_per_channel_dim_gets_floor_bright_keeps_production(monkeypatch):
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    dim = _channel_stack(60)
+    bright = _channel_stack(240)
+    assert np.array_equal(normalize_for_video(bright), _reference_normalize(bright))
+    out = normalize_for_video(dim)
+    ref = _reference_normalize(dim)
+    assert not np.array_equal(out, ref)
+    off_object = ~(dim == 60).any(axis=0) & (dim.max(axis=0) > 0)
+    assert out[:, off_object].mean() < ref[:, off_object].mean()
+
+
+def test_time_floor_ratio_rows():
+    assert time_floor_ratio(np.full((4, 4), 10, dtype=np.float32), 0.0) == 0.0
+    assert time_floor_ratio(np.full((4, 4), 10, dtype=np.float32), -1.0) == 0.0
+    assert time_floor_ratio(np.zeros((4, 4), dtype=np.float32), 100.0) == 0.0
+    half = np.zeros((4, 4), dtype=np.float32)
+    half[:2] = 10
+    assert time_floor_ratio(half, 100.0) == pytest.approx(0.1)
+
+
+def test_time_floor_decision_is_logged(monkeypatch, capsys):
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    dim = _channel_stack(60)
+    bright = _channel_stack(240)
+    normalize_for_video(dim)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    assert "time floor applied" in lines[0]
+    ratio = time_floor_ratio(time_floor_map(dim), float(np.percentile(dim, 99.8)))
+    assert f"{ratio:.3f}" in lines[0]
+    normalize_for_video(bright)
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "time floor skipped" in out
+    normalize_for_video(dim[3])
+    normalize_for_video(dim[:5])
+    assert capsys.readouterr().out == ""
+    normalize_for_video(dim, label="demo C1")
+    assert "[mip_movie] demo C1: time floor applied" in capsys.readouterr().out
+
+
+def test_subtract_time_floor_accepts_precomputed_floor():
+    stack, _ = _floor_stack(24)
+    floor = time_floor_map(stack)
+    assert np.array_equal(
+        subtract_time_floor(stack, floor=floor), subtract_time_floor(stack)
+    )
