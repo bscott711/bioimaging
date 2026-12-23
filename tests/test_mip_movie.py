@@ -9,9 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 import tifffile
 
-from backfill.mip_movie import _channel_color, load_channel_stack, write_composite
+from backfill.mip_movie import (
+    _channel_color,
+    load_channel_stack,
+    normalize_for_video,
+    write_composite,
+)
 
 
 def test_stale_mismatched_frame_is_dropped_and_deleted(tmp_path):
@@ -72,3 +78,89 @@ def test_composite_poster_of_two_channels_is_green_and_magenta(tmp_path):
         poster = write_composite(stacks, out)[1]
         px = iio.imread(poster)[4, 4]
         assert all(abs(int(a) - b) <= 12 for a, b in zip(px, expect)), (px, expect)
+
+
+def _floor_stack(t_len, seed=0):
+    """Static x-ramp background + noise + an 8x8 object that moves every frame.
+    Returns (stack uint16, object mask (T, Y, X) bool)."""
+    rng = np.random.default_rng(seed)
+    ny, nx = 48, 64
+    ramp = np.linspace(100, 400, nx, dtype=np.float32)[None, :].repeat(ny, axis=0)
+    stack = np.empty((t_len, ny, nx), dtype=np.uint16)
+    mask = np.zeros((t_len, ny, nx), dtype=bool)
+    for t in range(t_len):
+        frame = ramp + rng.integers(0, 4, size=(ny, nx))
+        y0 = (t % 5) * 9
+        x0 = (t // 5) * 12 + (t % 5)
+        frame[y0 : y0 + 8, x0 : x0 + 8] += 2000
+        mask[t, y0 : y0 + 8, x0 : x0 + 8] = True
+        stack[t] = frame.astype(np.uint16)
+    return stack, mask
+
+
+def _reference_normalize(stack):
+    lo, hi = np.percentile(stack, [1.0, 99.8])
+    scaled = (stack.astype(np.float32) - lo) / (hi - lo)
+    return np.clip(scaled * 255.0, 0, 255).astype(np.uint8)
+
+
+def test_time_floor_removes_static_background_keeps_moving_object(monkeypatch):
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    stack, mask = _floor_stack(24)
+    out = normalize_for_video(stack).astype(np.float32)
+    anymask = mask.any(axis=0)
+    bg = out[:, ~anymask]
+    assert bg.mean() < 10
+    quarter = stack.shape[2] // 4
+    bright = out[:, :, -quarter:][:, ~anymask[:, -quarter:]].mean()
+    dim = out[:, :, :quarter][:, ~anymask[:, :quarter]].mean()
+    assert abs(bright - dim) < 5
+    for t in range(stack.shape[0]):
+        assert out[t][mask[t]].mean() > 200
+
+
+def test_time_floor_short_stack_is_production_rule(monkeypatch):
+    from backfill.mip_movie import TIME_FLOOR_MIN_T
+
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    short, _ = _floor_stack(TIME_FLOOR_MIN_T - 1)
+    assert np.array_equal(normalize_for_video(short), _reference_normalize(short))
+    full, _ = _floor_stack(TIME_FLOOR_MIN_T)
+    assert not np.array_equal(normalize_for_video(full), _reference_normalize(full))
+
+
+@pytest.mark.parametrize("value", ["0", "false", "OFF", "no"])
+def test_time_floor_off_switch_is_production_rule(monkeypatch, value):
+    stack, _ = _floor_stack(24)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", value)
+    assert np.array_equal(normalize_for_video(stack), _reference_normalize(stack))
+
+
+def test_time_floor_on_values_differ_from_production_rule(monkeypatch):
+    stack, _ = _floor_stack(24)
+    ref = _reference_normalize(stack)
+    monkeypatch.setenv("OPYM_MIP_TIME_FLOOR", "1")
+    assert not np.array_equal(normalize_for_video(stack), ref)
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR")
+    assert not np.array_equal(normalize_for_video(stack), ref)
+
+
+def test_time_floor_leaves_single_frames_alone(monkeypatch):
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    stack, _ = _floor_stack(24)
+    frame = stack[3]
+    assert np.array_equal(normalize_for_video(frame), _reference_normalize(frame))
+
+
+def test_subtract_time_floor_blocks_match_one_call():
+    from backfill.mip_movie import subtract_time_floor
+
+    stack, _ = _floor_stack(24)
+    before = stack.copy()
+    out = subtract_time_floor(stack, block_rows=7)
+    expected = np.clip(
+        stack.astype(np.float32) - np.percentile(stack, 10, axis=0), 0, None
+    )
+    assert out.dtype == np.float32
+    assert np.allclose(out, expected, atol=1e-3)
+    assert np.array_equal(stack, before)

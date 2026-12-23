@@ -12,6 +12,7 @@ itself) and its output is an actual video, not a static TIFF stack.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -34,6 +35,10 @@ _MIP_RE = re.compile(r"_C(\d+)_T(\d+)_MIP_z\.tif$")
 # system dependency) in the same about:support output, so it's the portable
 # choice -- not just a fix for this one machine.
 _VP9_PARAMS = ["-deadline", "realtime", "-cpu-used", "8", "-crf", "32", "-b:v", "0"]
+
+TIME_FLOOR_ENV = "OPYM_MIP_TIME_FLOOR"
+TIME_FLOOR_PCT = 10.0
+TIME_FLOOR_MIN_T = 20
 
 
 def _channel_color(i: int) -> np.ndarray:
@@ -94,17 +99,52 @@ def load_channel_stack(files: list[tuple[int, Path]]) -> np.ndarray:
     return np.stack(kept, axis=0)
 
 
+def time_floor_enabled() -> bool:
+    """On unless `OPYM_MIP_TIME_FLOOR` is `0`, `false`, `off` or `no` (case-insensitive)."""
+    value = os.environ.get(TIME_FLOOR_ENV, "")
+    return value.strip().lower() not in {"0", "false", "off", "no"}
+
+
+def subtract_time_floor(
+    stack: np.ndarray, pct: float = TIME_FLOOR_PCT, block_rows: int = 256
+) -> np.ndarray:
+    """(T, Y, X) float32 copy of `stack` minus its per-pixel `pct` percentile
+    over time, clipped at 0. The floor map is built in blocks of `block_rows`
+    rows to bound memory; the input is not modified."""
+    floor = np.empty(stack.shape[1:], dtype=np.float32)
+    for y0 in range(0, stack.shape[1], block_rows):
+        y1 = y0 + block_rows
+        floor[y0:y1] = np.percentile(stack[:, y0:y1], pct, axis=0)
+    out = stack.astype(np.float32)
+    np.subtract(out, floor, out=out)
+    np.clip(out, 0, None, out=out)
+    return out
+
+
 def normalize_for_video(
     stack: np.ndarray, low_pct: float = 1.0, high_pct: float = 99.8
 ) -> np.ndarray:
     """Percentile-stretches to uint8 using ONE shared (low, high) computed
     across the whole T-stack (not per-frame), so brightness doesn't flicker
     frame-to-frame during playback.
+
+    Time floor: a (T, Y, X) stack of at least `TIME_FLOOR_MIN_T` timepoints
+    first has its per-pixel 10th percentile over time subtracted (clipped at
+    0), which removes the static background floor that a single black point
+    leaves (investigation candidate E2a). Shorter stacks and single frames
+    keep the plain stretch. `OPYM_MIP_TIME_FLOOR=0` (or `false`, `off`, `no`)
+    turns it off. Display only. Known cost: signal that does not move during
+    the series is partly subtracted.
     """
+    floored = (
+        stack.ndim == 3 and stack.shape[0] >= TIME_FLOOR_MIN_T and time_floor_enabled()
+    )
+    if floored:
+        stack = subtract_time_floor(stack)
     lo, hi = np.percentile(stack, [low_pct, high_pct])
     if hi <= lo:
         return np.zeros_like(stack, dtype=np.uint8)
-    scaled = (stack.astype(np.float32) - lo) / (hi - lo)
+    scaled = (stack.astype(np.float32, copy=not floored) - lo) / (hi - lo)
     return np.clip(scaled * 255.0, 0, 255).astype(np.uint8)
 
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- MIP movies and posters subtract the per-pixel 10th percentile over time before the 8-bit mapping (stacks of at least 20
+  timepoints; display only). Switch off with `OPYM_MIP_TIME_FLOOR=0`.
+
 ### Changed
 - README, `CLAUDE.md` and the package description say what this repo is now: the services layer of the OPM
   pipeline on Argus, no longer "a napari-based GUI front end" (retired 2026-11-06). Cross-repo facts live in the
