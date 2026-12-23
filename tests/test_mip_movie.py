@@ -233,3 +233,85 @@ def test_subtract_time_floor_accepts_precomputed_floor():
     assert np.array_equal(
         subtract_time_floor(stack, floor=floor), subtract_time_floor(stack)
     )
+
+
+def _step_stack(t_len=30, n_low=4, factor_bg=0.7, factor_obj=0.8, seed=3):
+    """Gaussian-oval background (20 to 40 counts) + Poisson noise + a 6x6 object
+    that moves every frame. The last `n_low` frames have the background times
+    `factor_bg` and the object times `factor_obj`. Returns (stack, object masks,
+    object core masks)."""
+    rng = np.random.default_rng(seed)
+    ny = nx = 96
+    yy, xx = np.mgrid[:ny, :nx]
+    oval = np.exp(-(((yy - 48) / 40.0) ** 2 + ((xx - 48) / 30.0) ** 2))
+    bg = 20 + 20 * oval
+    stack = np.empty((t_len, ny, nx), dtype=np.uint16)
+    mask = np.zeros((t_len, ny, nx), dtype=bool)
+    core = np.zeros((t_len, ny, nx), dtype=bool)
+    for t in range(t_len):
+        low = t >= t_len - n_low
+        frame = rng.poisson(bg * (factor_bg if low else 1.0)).astype(np.float64)
+        y0 = 8 + (t % 6) * 12
+        x0 = 8 + (t // 6) * 14
+        frame[y0 : y0 + 6, x0 : x0 + 6] += 100 * (factor_obj if low else 1.0)
+        mask[t, y0 : y0 + 6, x0 : x0 + 6] = True
+        core[t, y0 + 1 : y0 + 5, x0 + 1 : x0 + 5] = True
+        stack[t] = frame.astype(np.uint16)
+    return stack, mask, core
+
+
+def test_time_floor_level_step_does_not_over_subtract(monkeypatch, capsys):
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    stack, mask, core = _step_stack()
+    out = normalize_for_video(stack)
+    assert "time floor applied" in capsys.readouterr().out
+    anymask = mask.any(axis=0)
+    zero_frac = [float((out[t][~anymask] == 0).mean()) for t in range(30)]
+    # tolerance 0.05: the dropped frames may clip a few more background pixels
+    # than the normal frames, but not the large share the full floor would clip
+    base = float(np.mean(zero_frac[:26]))
+    for t in range(26, 30):
+        assert zero_frac[t] <= base + 0.05
+    obj_first = np.mean([out[t][mask[t]].mean() for t in range(26)])
+    for t in range(26, 30):
+        assert out[t][mask[t]].mean() > 0.5 * obj_first
+        assert not (out[t][core[t]] == 0).any()
+
+
+def test_time_floor_stable_stack_is_unscaled(monkeypatch, capsys):
+    from backfill.mip_movie import time_floor_scales
+
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    stack, _ = _floor_stack(24)
+    scales = time_floor_scales(stack, time_floor_map(stack))
+    assert np.array_equal(scales, np.ones(24, dtype=np.float32))
+    assert np.array_equal(
+        subtract_time_floor(stack, scales=np.ones(24, dtype=np.float32)),
+        subtract_time_floor(stack),
+    )
+    capsys.readouterr()
+    normalize_for_video(stack)
+    assert "scaled down" not in capsys.readouterr().out
+
+
+def test_time_floor_scales_rows(monkeypatch, capsys):
+    from backfill.mip_movie import time_floor_scales
+
+    monkeypatch.delenv("OPYM_MIP_TIME_FLOOR", raising=False)
+    stack, _, _ = _step_stack()
+    scales = time_floor_scales(stack, time_floor_map(stack))
+    assert scales.dtype == np.float32
+    assert (scales[-4:] < 1).all() and (scales[-4:] > 0).all()
+    assert np.array_equal(scales[:-4], np.ones(26, dtype=np.float32))
+    up, _, _ = _step_stack(factor_bg=1.4, factor_obj=1.2)
+    assert np.array_equal(
+        time_floor_scales(up, time_floor_map(up)), np.ones(30, dtype=np.float32)
+    )
+    zero = np.zeros((30, 8, 8), dtype=np.float32)
+    assert np.array_equal(
+        time_floor_scales(zero, np.zeros((8, 8), dtype=np.float32)),
+        np.ones(30, dtype=np.float32),
+    )
+    capsys.readouterr()
+    normalize_for_video(stack)
+    assert "scaled down in 4 of 30 frames" in capsys.readouterr().out

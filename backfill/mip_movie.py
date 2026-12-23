@@ -40,6 +40,8 @@ TIME_FLOOR_ENV = "OPYM_MIP_TIME_FLOOR"
 TIME_FLOOR_PCT = 10.0
 TIME_FLOOR_MIN_T = 20
 TIME_FLOOR_MIN_RATIO = 0.11
+TIME_FLOOR_LEVEL_DROP = 0.05
+TIME_FLOOR_SCALE_TOL = 1e-5
 
 
 def _channel_color(i: int) -> np.ndarray:
@@ -129,20 +131,96 @@ def time_floor_ratio(floor: np.ndarray, white: float) -> float:
     return float(np.median(positive)) / float(white)
 
 
+def time_floor_levels(stack: np.ndarray, footprint: np.ndarray) -> np.ndarray:
+    """(T,) float64 background level per frame: the mean of the footprint
+    pixels between their 10th and 50th percentile. Zeros for an empty footprint."""
+    levels = np.zeros(stack.shape[0], dtype=np.float64)
+    if not footprint.any():
+        return levels
+    for t in range(stack.shape[0]):
+        v = stack[t][footprint].astype(np.float32)
+        p10, p50 = np.percentile(v, [10, 50])
+        levels[t] = v[(v >= p10) & (v <= p50)].mean()
+    return levels
+
+
+def _clip_fraction(v: np.ndarray, f: np.ndarray, s: float) -> float:
+    """Fraction of the footprint values `v` that `v - s * f` clips to 0."""
+    return float(((v - np.float32(s) * f) <= 0).mean())
+
+
+def time_floor_scales(stack: np.ndarray, floor: np.ndarray) -> np.ndarray:
+    """(T,) float32 scales in [0, 1] for the time floor, one per frame.
+
+    Frames whose background level (`time_floor_levels`) is more than
+    `TIME_FLOOR_LEVEL_DROP` below the median level get the largest scale whose
+    clipped fraction over the footprint (`floor > 0`) does not exceed the median
+    clipped fraction of the other frames at scale 1. All other frames get 1.0,
+    as does every frame when no frame is triggered, all are, or the footprint
+    or main level is empty."""
+    ones = np.ones(stack.shape[0], dtype=np.float32)
+    footprint = floor > 0
+    if not footprint.any():
+        return ones
+    levels = time_floor_levels(stack, footprint)
+    main = float(np.median(levels))
+    if main <= 0:
+        return ones
+    trig = levels < (1 - TIME_FLOOR_LEVEL_DROP) * main
+    if not trig.any() or trig.all():
+        return ones
+    f = floor[footprint].astype(np.float32)
+    c_ref = float(
+        np.median(
+            [
+                _clip_fraction(stack[t][footprint].astype(np.float32), f, 1.0)
+                for t in np.flatnonzero(~trig)
+            ]
+        )
+    )
+    scales = ones.copy()
+    for t in np.flatnonzero(trig):
+        v = stack[t][footprint].astype(np.float32)
+        if _clip_fraction(v, f, 1.0) <= c_ref:
+            continue
+        if _clip_fraction(v, f, 0.0) > c_ref:
+            scales[t] = 0.0
+            continue
+        lo, hi = 0.0, 1.0
+        while hi - lo > TIME_FLOOR_SCALE_TOL:
+            mid = 0.5 * (lo + hi)
+            if _clip_fraction(v, f, mid) <= c_ref:
+                lo = mid
+            else:
+                hi = mid
+        scales[t] = lo
+    return scales
+
+
 def subtract_time_floor(
     stack: np.ndarray,
     pct: float = TIME_FLOOR_PCT,
     block_rows: int = 256,
     floor: np.ndarray | None = None,
+    scales: np.ndarray | None = None,
 ) -> np.ndarray:
     """(T, Y, X) float32 copy of `stack` minus its per-pixel `pct` percentile
     over time, clipped at 0. The floor map (`time_floor_map`, or `floor` when
     given) is built in blocks of `block_rows` rows to bound memory; the input
-    is not modified."""
+    is not modified. `scales` ((T,), from `time_floor_scales`) subtracts
+    `scales[t] * floor` from frame t instead; frames with scale 1 are unchanged."""
     if floor is None:
         floor = time_floor_map(stack, pct, block_rows)
     out = stack.astype(np.float32)
-    np.subtract(out, floor, out=out)
+    if scales is None:
+        np.subtract(out, floor, out=out)
+    else:
+        floor = floor.astype(np.float32, copy=False)
+        for t in range(out.shape[0]):
+            if scales[t] == 1.0:
+                np.subtract(out[t], floor, out=out[t])
+            else:
+                np.subtract(out[t], np.float32(scales[t]) * floor, out=out[t])
     np.clip(out, 0, None, out=out)
     return out
 
@@ -167,7 +245,10 @@ def normalize_for_video(
     never per frame, and is printed. Other stacks, shorter stacks and single
     frames keep the plain stretch. `OPYM_MIP_TIME_FLOOR=0` (or `false`, `off`,
     `no`) turns it off. Display only. Known cost: signal that does not move
-    during the series is partly subtracted.
+    during the series is partly subtracted. Frames whose background level is
+    more than 5 % below the series' median level get a proportionally smaller
+    floor (`time_floor_scales`), so a drop in level is not over-subtracted;
+    an upward change is not followed.
     """
     lo, hi = np.percentile(stack, [low_pct, high_pct])
     applied = False
@@ -182,7 +263,15 @@ def normalize_for_video(
             f"threshold {TIME_FLOOR_MIN_RATIO}, T={stack.shape[0]})"
         )
         if applied:
-            stack = subtract_time_floor(stack, floor=floor)
+            scales = time_floor_scales(stack, floor)
+            if (scales < 1).any():
+                n = int((scales < 1).sum())
+                print(
+                    f"[mip_movie] {prefix}time floor scaled down in {n} of "
+                    f"{stack.shape[0]} frames below the main level "
+                    f"(scale min {float(scales.min()):.3f})"
+                )
+            stack = subtract_time_floor(stack, floor=floor, scales=scales)
             lo, hi = np.percentile(stack, [low_pct, high_pct])
     if hi <= lo:
         return np.zeros_like(stack, dtype=np.uint8)
